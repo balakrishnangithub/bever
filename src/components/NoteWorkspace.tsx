@@ -28,6 +28,7 @@ import { dialogs } from '../lib/dialogs';
 import { editorSession } from '../lib/editorSession';
 import { searchTerms } from '../lib/searchTerms';
 import { useBackCloses } from '../lib/useBackCloses';
+import { useModalFocus } from '../lib/useModalFocus';
 import { message, useLibraryStore } from '../store/useLibraryStore';
 import {
   isPinned,
@@ -590,6 +591,7 @@ function NoteEditor({ note, onBack, focused, onToggleFocus }: WorkspaceProps & {
 }
 
 function KeyboardShortcuts({ onClose }: { onClose: () => void }) {
+  const modalFocus = useModalFocus<HTMLElement>();
   const shortcuts = [
     ['Create a note', 'Ctrl / Cmd + N'],
     ['Search the whole library', 'Ctrl / Cmd + K or Ctrl / Cmd + Shift + F'],
@@ -605,6 +607,7 @@ function KeyboardShortcuts({ onClose }: { onClose: () => void }) {
   return (
     <div className="modal-backdrop" onMouseDown={onClose}>
       <section
+        ref={modalFocus}
         className="modal shortcuts-modal"
         role="dialog"
         aria-modal="true"
@@ -682,7 +685,7 @@ function MetadataPanel({
     onChange(next);
   };
   return (
-    <aside className="metadata-panel">
+    <aside className="metadata-panel" aria-label="Note information">
       <header>
         <div>
           <p className="eyebrow">Details</p>

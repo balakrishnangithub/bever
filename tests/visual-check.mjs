@@ -1,4 +1,4 @@
-import { mkdir } from 'node:fs/promises';
+import { mkdir, readFile } from 'node:fs/promises';
 import { chromium, expect } from '@playwright/test';
 import { preview } from 'vite';
 
@@ -7,8 +7,62 @@ import { preview } from 'vite';
 const server = await preview({
   preview: { host: '127.0.0.1', port: 7100, strictPort: true },
 });
+// The colours of text in the stylesheet, held to what WCAG 2.2 asks of text
+// (1.4.3, level AA): 4.5 to 1 against every surface it is written on, on a
+// light screen and on a dark one.
+{
+  const css = await readFile('src/styles.css', 'utf8');
+  const colours = (opening) => {
+    const from = css.indexOf(opening);
+    if (from < 0) throw new Error(`the stylesheet has no block ${opening}`);
+    const block = css.slice(from, css.indexOf('}', from));
+    return Object.fromEntries(
+      [...block.matchAll(/--([a-z-]+):\s*(#[0-9a-f]{3,6})\b/gi)].map(([, name, hex]) => [name, hex]),
+    );
+  };
+  const luminance = (hex) => {
+    const full = hex.length === 4 ? `#${[...hex.slice(1)].map((digit) => digit + digit).join('')}` : hex;
+    const [red, green, blue] = [1, 3, 5]
+      .map((at) => parseInt(full.slice(at, at + 2), 16) / 255)
+      .map((part) => (part <= 0.03928 ? part / 12.92 : ((part + 0.055) / 1.055) ** 2.4));
+    return 0.2126 * red + 0.7152 * green + 0.0722 * blue;
+  };
+  const contrast = (text, ground) => {
+    const [lighter, darker] = [luminance(text), luminance(ground)].sort((a, b) => b - a);
+    return (lighter + 0.05) / (darker + 0.05);
+  };
+  const light = colours(':root {');
+  const dark = { ...light, ...colours(":root[data-theme='dark'] {") };
+  for (const [screen, theme] of [
+    ['light', light],
+    ['dark', dark],
+  ]) {
+    const pairs = [
+      ...['ink', 'muted', 'faint', 'accent', 'accent-strong', 'danger'].flatMap((text) =>
+        ['bg', 'panel', 'panel-strong', 'sidebar'].map((ground) => [text, ground]),
+      ),
+      ...['ink', 'muted', 'accent-strong'].map((text) => [text, 'accent-soft']),
+      ['on-accent', 'accent'],
+      ['on-accent', 'accent-strong'],
+    ];
+    for (const [text, ground] of pairs) {
+      const ratio = contrast(theme[text], theme[ground]);
+      if (!(ratio >= 4.5)) {
+        throw new Error(
+          `on a ${screen} screen --${text} on --${ground} has a contrast of ${ratio.toFixed(2)}; text needs 4.5`,
+        );
+      }
+    }
+  }
+  // A screen that follows the system is the dark one when the system is dark.
+  expect(colours(":root[data-theme='system'] {")).toEqual(colours(":root[data-theme='dark'] {"));
+}
+
 let browser;
 const errors = [];
+/** A note in the list, by its title. */
+const noteCard = (scope, title) =>
+  scope.locator('.note-open').filter({ has: scope.locator('h2').getByText(title, { exact: true }) });
 try {
   browser = await chromium.launch({ channel: 'msedge', headless: true });
   const page = await browser.newPage({ viewport: { width: 1440, height: 920 }, deviceScaleFactor: 1 });
@@ -53,6 +107,12 @@ try {
   await expect(page.getByRole('button', { name: 'Sync now', exact: true })).toBeInViewport();
   await expect(page.getByRole('button', { name: 'Sync now', exact: true })).toBeDisabled();
   await expect(page.getByText('Add a storage to enable sync.', { exact: true })).toBeVisible();
+  // Help is a press away: the guide, where to report a problem, privacy.
+  for (const name of ['Guide', 'Report a problem', 'Privacy']) {
+    await expect(
+      page.getByRole('dialog', { name: 'Settings' }).getByRole('button', { name, exact: true }),
+    ).toBeVisible();
+  }
   await page.screenshot({ path: 'test-results/bever-settings.png', fullPage: true });
   await page.getByLabel('Appearance').selectOption('dark');
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
@@ -139,6 +199,13 @@ try {
   await tagDialog.getByRole('button', { name: 'Add tags', exact: true }).click();
   await expect(page.locator('.organization-status')).toContainText('Tags added to 2 notes.');
   await page.getByRole('button', { name: /Filters/ }).click();
+  // What the search box understands is to be read where a list is narrowed.
+  const searchHelp = page.locator('.filter-help');
+  await expect(searchHelp.getByText('any: alpha beta', { exact: true })).toBeHidden();
+  await searchHelp.getByText('What the search box understands', { exact: true }).click();
+  await expect(searchHelp.getByText('any: alpha beta', { exact: true })).toBeVisible();
+  await expect(searchHelp.getByText('tag:receipt -tag:paid', { exact: true })).toBeVisible();
+  await searchHelp.getByText('What the search box understands', { exact: true }).click();
   const tagRows = page.locator('.filter-tags-list .checkbox-label');
   // The tags offered are those of the notes listed, each with how many of
   // the notes have it.
@@ -170,8 +237,41 @@ try {
   await expect(page.locator('.note-card')).toHaveCount(2);
   await expect(page.getByRole('button', { name: /Filters/ })).toContainText('2');
   await page.screenshot({ path: 'test-results/bever-tag-filters.png', fullPage: true });
+  // Any of the chosen tags instead of all of them. A tag then adds notes,
+  // so the tags offered are those of the notes here, listed or not:
+  // "testing" is among them, and brings its note.
+  const anyOfThem = page.getByRole('radio', { name: 'Any of them', exact: true });
+  const allOfThem = page.getByRole('radio', { name: 'All of them', exact: true });
+  await expect(allOfThem).toBeChecked();
+  await expect(page.locator('.notes-header h1')).toContainText('bulk-test + second-tag');
+  await anyOfThem.check();
+  await expect(page.locator('.notes-header h1')).toContainText('bulk-test or second-tag');
+  await expect(page.locator('.note-card')).toHaveCount(2);
+  await expect(tagRows.filter({ hasText: 'testing' }).locator('small')).toHaveText('1');
+  await page.getByLabel('testing', { exact: true }).check();
+  await expect(page.locator('.note-card')).toHaveCount(3);
+  await page.screenshot({ path: 'test-results/bever-tag-filters-any.png', fullPage: true });
+  // No note has all three.
+  await allOfThem.check();
+  await expect(page.locator('.note-card')).toHaveCount(0);
+  // The choice is made with the keyboard as any pair of radio buttons is.
+  await allOfThem.press('ArrowRight');
+  await expect(anyOfThem).toBeChecked();
+  await expect(page.locator('.note-card')).toHaveCount(3);
   await page.getByRole('button', { name: 'Clear filters', exact: true }).click();
+  await expect(allOfThem).toBeChecked();
   await expect(page.getByLabel('testing', { exact: true })).toBeVisible();
+  // Escape closes the panel and leaves the keyboard on the button that
+  // opened it; what is typed for a tag is cleared by the first Escape.
+  await page.getByLabel('Find a tag').fill('test');
+  await page.keyboard.press('Escape');
+  await expect(page.getByLabel('Find a tag')).toHaveValue('');
+  await expect(page.locator('.filter-panel')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.locator('.filter-panel')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: /Filters/ })).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(page.locator('.filter-panel')).toBeVisible();
   await page.getByLabel('Close filters').click();
   await expect(page.locator('.note-card')).toHaveCount(4);
 
@@ -233,7 +333,24 @@ try {
 
   // A checklist item keeps its checkbox and its text on one line.
   await page.getByLabel('Search notes').fill('');
-  await page.getByRole('button', { name: 'Open note Welcome to Bever', exact: true }).click();
+  // A note in the list is named by what it shows, beginning with its title.
+  await expect(noteCard(page, 'Welcome to Bever')).toHaveAccessibleName(/^Welcome to Bever /);
+  await noteCard(page, 'Welcome to Bever').click();
+  // The box of a checklist is small; what is pressed is the label around
+  // it, which is as large as a target has to be, and pressing its edge
+  // ticks the box.
+  {
+    const item = page.locator('.note-prose ul[data-type="taskList"] > li').first();
+    const label = item.locator('> label');
+    const area = await label.boundingBox();
+    expect(area.width).toBeGreaterThanOrEqual(24);
+    expect(area.height).toBeGreaterThanOrEqual(24);
+    const was = await item.getAttribute('data-checked');
+    await label.click({ position: { x: 2, y: 2 } });
+    await expect(item).not.toHaveAttribute('data-checked', was);
+    await label.click({ position: { x: area.width - 2, y: area.height - 2 } });
+    await expect(item).toHaveAttribute('data-checked', was);
+  }
   const taskItem = page.locator('.note-prose ul[data-type="taskList"] > li').first();
   const checkbox = await taskItem.locator('input[type="checkbox"]').boundingBox();
   const taskText = await taskItem.locator('div').first().boundingBox();
@@ -241,7 +358,7 @@ try {
   expect(taskText.x).toBeGreaterThan(checkbox.x);
 
   // Evernote highlights and code blocks are shown as such.
-  await page.getByRole('button', { name: 'Open note Bring your notes along', exact: true }).click();
+  await noteCard(page, 'Bring your notes along').click();
   await expect(page.locator('.note-prose mark', { hasText: 'this one' })).toBeVisible();
   await expect(page.locator('.note-prose pre code')).toContainText('notes.search("offline");');
   // Opening a note does not count as editing it.
@@ -338,10 +455,10 @@ try {
 
   // Typing right before opening another note is not lost.
   await page.getByLabel('Note title').fill('Welcome, edited in a hurry');
-  await page.getByRole('button', { name: 'Open note Local attachment preview', exact: true }).click();
+  await noteCard(page, 'Local attachment preview').click();
   await expect(page.getByLabel('Note title')).toHaveValue('Local attachment preview');
   await expect(page.getByRole('heading', { name: 'Welcome, edited in a hurry', exact: true })).toBeVisible();
-  await page.getByRole('button', { name: 'Open note Welcome, edited in a hurry', exact: true }).click();
+  await noteCard(page, 'Welcome, edited in a hurry').click();
   await page.getByLabel('Note title').fill('Welcome to Bever');
   await expect(page.getByText('Saved locally', { exact: true })).toBeVisible({ timeout: 10000 });
 
@@ -725,7 +842,7 @@ try {
   // The screen of all tags: find one, see where it is, place it under
   // another, and delete one without losing what it holds.
   await grouped.locator('.sidebar').getByRole('button', { name: 'Tags', exact: true }).click();
-  const allTags = grouped.getByRole('region', { name: 'Tags', exact: true });
+  const allTags = grouped.getByRole('main', { name: 'Tags', exact: true });
   await expect(allTags).toContainText('12 tags');
   await allTags.getByRole('button', { name: 'Expand Course', exact: true }).click();
   await expect(allTags.locator('.organizer-name')).toHaveText([
@@ -779,7 +896,7 @@ try {
 
   // The screen of all notebooks, stacks among them.
   await grouped.locator('.sidebar').getByRole('button', { name: 'Notebooks', exact: true }).click();
-  const allNotebooks = grouped.getByRole('region', { name: 'Notebooks', exact: true });
+  const allNotebooks = grouped.getByRole('main', { name: 'Notebooks', exact: true });
   await expect(allNotebooks).toContainText('7 notebooks · 1 stack');
   await expect(allNotebooks.locator('.organizer-name')).toHaveText([
     'Feeds Astronomy',
@@ -2145,7 +2262,7 @@ try {
     .click();
   await expect(long.locator('.editor-toolbar')).toBeVisible();
   await long.locator('.sidebar').getByRole('button', { name: 'Notebooks', exact: true }).click();
-  await expect(long.getByRole('region', { name: 'Notebooks', exact: true })).toBeVisible();
+  await expect(long.getByRole('main', { name: 'Notebooks', exact: true })).toBeVisible();
   await expect(long.locator('.editor-toolbar')).toBeHidden();
   await expect(long.locator('.note-card').first()).toBeHidden();
   await long.screenshot({ path: 'test-results/bever-notebooks-over-note.png', fullPage: true });
@@ -2291,7 +2408,7 @@ try {
     await plain.locator('.loading-screen').waitFor({ state: 'detached', timeout: 90000 });
     const withPictures = plain.locator('.note-card', { hasText: 'Domain and range, with pictures' });
     await expect(withPictures.locator('img.note-thumbnail')).toHaveCount(1);
-    await withPictures.getByRole('button', { name: /^Open note/ }).click();
+    await withPictures.locator('.note-open').click();
     const shownAt = await plain.locator('.note-identity time').getAttribute('datetime');
     await plain.getByRole('button', { name: 'Note information' }).click();
     const thumbnailSelect = plain.getByLabel('Thumbnail in the list of notes');
@@ -2883,7 +3000,7 @@ try {
     await expect(listed).toContainText('All notes');
     await expect(goForward).toBeDisabled();
     // A screen is a place too: left, it stays ahead to return to.
-    const notebooksScreen = ways.getByRole('region', { name: 'Notebooks', exact: true });
+    const notebooksScreen = ways.getByRole('main', { name: 'Notebooks', exact: true });
     await ways.locator('.sidebar').getByRole('button', { name: 'Notebooks', exact: true }).click();
     await expect(notebooksScreen).toBeVisible();
     await ways.keyboard.press('Escape');
@@ -3004,7 +3121,7 @@ try {
       ways.evaluate(() => document.querySelector('.editor-panel .stand-in')?.dataset.stopped === 'yes');
     await playing();
     await ways.locator('.sidebar').getByRole('button', { name: 'Tags', exact: true }).click();
-    await expect(ways.getByRole('region', { name: 'Tags', exact: true })).toBeVisible();
+    await expect(ways.getByRole('main', { name: 'Tags', exact: true })).toBeVisible();
     expect(await stopped()).toBe(true);
     await ways.keyboard.press('Escape');
     await ways.setViewportSize({ width: 390, height: 844 });
@@ -3143,7 +3260,7 @@ try {
     const find = tagged.getByLabel('Find a tag');
     await expect(find).toBeInViewport();
     const panelTop = (await tagged.locator('.filter-panel').boundingBox()).y;
-    expect((await find.boundingBox()).y - panelTop).toBeLessThan(120);
+    expect((await find.boundingBox()).y - panelTop).toBeLessThan(130);
     // A tag that begins with z, without scrolling to the end for it.
     await find.fill('z');
     await expect(rows).toHaveCount(1);
@@ -3158,6 +3275,27 @@ try {
     await expect(rows.first()).toContainText('zebra crossing');
     await expect(tagged.getByLabel('zebra crossing', { exact: true })).toBeChecked();
     await tagged.screenshot({ path: 'test-results/bever-phone-tag-chosen.png' });
+    // Any of the chosen tags: under a finger the two answers are as tall
+    // as a finger needs, and a second tag adds its notes.
+    const anyOfThem = tagged.getByRole('radio', { name: 'Any of them', exact: true });
+    expect((await anyOfThem.boundingBox()).height).toBeGreaterThanOrEqual(32);
+    await anyOfThem.tap();
+    await expect(anyOfThem).toBeChecked();
+    expect(await rows.count()).toBeGreaterThan(600);
+    await find.fill('topic 01');
+    await rows.nth(1).locator('input').tap();
+    await expect(tagged.locator('.notes-header h1 span')).toHaveText('3');
+    // The tag just chosen is the first of the list and is to be seen: the
+    // panel does not move down by a row and leave it under the heading.
+    await expect(rows.first()).toContainText('Topic 0100');
+    await expect(rows.first().locator('input')).toBeChecked();
+    const headBottom = await tagged
+      .locator('.filter-tags-head')
+      .evaluate((element) => element.getBoundingClientRect().bottom);
+    expect((await rows.first().boundingBox()).y).toBeGreaterThanOrEqual(headBottom - 1);
+    await expect(tagged.locator('.notes-header h1')).toContainText(' or ');
+    await tagged.screenshot({ path: 'test-results/bever-phone-tag-any.png' });
+    await tagged.getByRole('radio', { name: 'All of them', exact: true }).tap();
     await tagged.getByRole('button', { name: /^Show all \d+ tags$/ }).tap();
     await expect(tagged.getByLabel('Zulu time', { exact: true })).toBeAttached();
     await tagged.getByRole('button', { name: 'Clear filters', exact: true }).tap();
@@ -3445,9 +3583,9 @@ try {
     await walk.getByRole('button', { name: 'Open navigation' }).tap();
     await expect.poll(async () => (await drawerOf.boundingBox()).x).toBeGreaterThanOrEqual(0);
     await drawerOf.getByRole('button', { name: 'Tags', exact: true }).tap();
-    await expect(walk.getByRole('region', { name: 'Tags', exact: true })).toBeVisible();
+    await expect(walk.getByRole('main', { name: 'Tags', exact: true })).toBeVisible();
     await goBack();
-    await expect(walk.getByRole('region', { name: 'Tags', exact: true })).toHaveCount(0);
+    await expect(walk.getByRole('main', { name: 'Tags', exact: true })).toHaveCount(0);
     await expect.poll(open).toBe(0);
 
     // A note, and what opens over it: each closes by itself, the note stays.
@@ -3659,7 +3797,7 @@ try {
     const drawerOf = way.locator('.sidebar');
     const listed = way.locator('.notes-header h1');
     const search = way.getByLabel('Search notes');
-    const notebooks = way.getByRole('region', { name: 'Notebooks', exact: true });
+    const notebooks = way.getByRole('main', { name: 'Notebooks', exact: true });
     const openDrawer = async () => {
       await way.getByRole('button', { name: 'Open navigation' }).tap();
       await expect.poll(async () => (await drawerOf.boundingBox()).x).toBeGreaterThanOrEqual(0);
@@ -3916,7 +4054,7 @@ try {
     });
     await found.goto('http://127.0.0.1:7100/', { waitUntil: 'domcontentloaded' });
     await found.locator('.loading-screen').waitFor({ state: 'detached', timeout: 90000 });
-    const tags = found.getByRole('region', { name: 'Tags', exact: true });
+    const tags = found.getByRole('main', { name: 'Tags', exact: true });
     await found.locator('.sidebar').getByRole('button', { name: 'Tags', exact: true }).click();
     await tags.getByLabel('Find tags').fill('course');
     await expect(tags.locator('.organizer-name')).toHaveText([

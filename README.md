@@ -67,6 +67,8 @@ Bever is an independent project. It is not affiliated with, endorsed by, or spon
 - A note opened from a search shows what the search found: in its text, and in its pictures, where the words are marked in their places. The marks can be switched off in the note's header.
 - Find in a note (Ctrl+F, or the button in the note's header) steps through its text and the text recognised in its pictures.
 - Evernote-style operators and a filter panel for tags, dates, and content types. The panel offers the tags of the notes listed, each with the number of those notes that have it, and finds a tag as its name is typed; the other tags are there when asked for.
+- Several tags chosen in the panel list the notes that have **all of them** or, when that is asked for, the notes that have **any of them**. With any of them a tag adds its notes to the list, so the panel then offers the tags of every note of the place, with how many notes each stands for.
+- The panel also says what the search box understands, for those who do not have it by heart.
 
 **Synchronization and privacy**
 
@@ -127,7 +129,7 @@ npm run android:init
 npm run android:build
 ```
 
-`android:init` is only needed once. A generated debug APK is for testing, not a signed store release. Device interaction must be verified separately from compilation.
+`android:init` is only needed once. A generated debug APK is for testing, not a signed store release. Device interaction must be verified separately from compilation. A package that is given to other people is built with `-PbeverPublished` (below), which leaves out the mark that opens it to a debugger.
 
 On Windows without symbolic-link privileges, the Tauri CLI can compile the Rust library and then stop before Gradle packaging. Do not enable elevated privileges just for packaging: after the native library has been built, copy it into the generated JNI directory and package that ABI directly. From the repository root (use the equivalent paths in PowerShell):
 
@@ -136,10 +138,10 @@ mkdir -p src-tauri/gen/android/app/src/main/jniLibs/arm64-v8a
 cp target/aarch64-linux-android/release/libbever_lib.so \
   src-tauri/gen/android/app/src/main/jniLibs/arm64-v8a/libbever_lib.so
 cd src-tauri/gen/android
-./gradlew.bat :app:assembleArm64Debug -x :app:rustBuildArm64Debug
+./gradlew.bat :app:assembleArm64Debug -PbeverPublished -x :app:rustBuildArm64Debug
 ```
 
-The resulting APK is `app/build/outputs/apk/arm64/debug/app-arm64-debug.apk`. The exclusion skips only the already-completed native build/symlink step. It is not a substitute for rebuilding after Rust or frontend changes; run the normal Android build again first so the native library embeds the current frontend.
+The resulting APK is `app/build/outputs/apk/arm64/debug/app-arm64-debug.apk`. With `-PbeverPublished` it is not debuggable; `npm run release:package` refuses one that is. The exclusion skips only the already-completed native build/symlink step. It is not a substitute for rebuilding after Rust or frontend changes; run the normal Android build again first so the native library embeds the current frontend.
 
 ### Releasing
 
@@ -200,6 +202,8 @@ any: alpha beta              either word
 ```
 
 Supported operators are `intitle:`, `tag:`, `notebook:`, `stack:`, `created:`, `updated:`, `resource:`, `contains:`, `source:`, `todo:`, `encryption:`, a leading `-` to exclude, and a leading `any:` to match any term instead of all. An unquoted word also finds words that begin with it; put it in quotes for an exact match. Dates may be written `2026-01-31` or `20260131`, or as `day`, `week`, `month`, or `year` with an optional `-N`. Text containing a colon, such as `10:30`, is searched as written.
+
+`any:` is about the words in the search box. Whether a note must have all of the tags ticked in the filter panel or any of them is chosen in the panel, and the two are independent: `any: alpha beta` with two tags ticked and **All of them** finds the notes that have both tags and either word.
 
 Search runs entirely against the local SQLite index.
 
@@ -278,8 +282,10 @@ Automated tests cover the following. None of them needs a network connection or 
 
 - **Rust core:** ENEX reading and writing (entities, CDATA, nested elements, damaged attachments, streamed attachment hashes), ENML conversion in both directions, links between notes, duplicate detection, search ranking, operators and dates, library management with deletion records, attachment storage and cleanup, background text recognition, and synchronization round trips between two libraries through an in-memory remote: push, pull, conflict copies, deletions, name merges, interrupted runs, a device joining while another is still uploading, and retries.
 - **Native shell:** attachment file names, byte ranges for media, link schemes, OAuth callbacks, and the worker's state.
-- **Interface:** saving drafts, stale responses, editor parsing and serialization, web clippings and what is removed from them, search snippets, and import progress.
-- **Browser check:** dialogs, menus, bulk actions, filters, the tags of a listing among six hundred and swipes on them from emulated fingers, a PDF of forty pages scrolled through and made larger by wheel, mouse and two fingers, going back out of everything that opens, the filter and the PDF preview in windows from a small phone to a large monitor, paging, tables, links, pictures and their annotations, sketches, web clippings and HTML content, the screens of notebooks and of tags, a list of 1,500 notes with its scroll bar, the expanded note, search marks and find in text and pictures, a note opened from a search left as it was stored, every kind of link to another note followed and gone back from, a link that says only an address shown by its note's title, the way back out of a notebook, a search and a note on a phone, a stack and a tag unfolded where a search found them, a selected mark on a picture made thicker and given another colour, the previews of a Markdown text, a script, a table, an EPUB book and an archive in a wide window and on a phone, note thumbnails, importing from the Evernote application, removing all data, and mobile navigation in light and dark themes; it also fails if anything is requested from the web.
+- **Interface:** saving drafts, stale responses, editor parsing and serialization, web clippings and what is removed from them, search snippets, import progress, the filter panel, and the keyboard in a dialog.
+- **Browser check:** dialogs, menus, bulk actions, filters, the tags of a listing among six hundred and swipes on them from emulated fingers, a PDF of forty pages scrolled through and made larger by wheel, mouse and two fingers, going back out of everything that opens, the filter and the PDF preview in windows from a small phone to a large monitor, paging, tables, links, pictures and their annotations, sketches, web clippings and HTML content, the screens of notebooks and of tags, a list of 1,500 notes with its scroll bar, the expanded note, search marks and find in text and pictures, a note opened from a search left as it was stored, every kind of link to another note followed and gone back from, a link that says only an address shown by its note's title, the way back out of a notebook, a search and a note on a phone, a stack and a tag unfolded where a search found them, a selected mark on a picture made thicker and given another colour, the previews of a Markdown text, a script, a table, an EPUB book and an archive in a wide window and on a phone, note thumbnails, importing from the Evernote application, removing all data, and mobile navigation in light and dark themes; it also fails if anything is requested from the web, if a colour of text has a contrast of less than 4.5 to 1 on a surface it is written on, or if the box of a checklist cannot be pressed in 24 pixels.
+
+Bever was also reviewed against checklists that are not its own, for usability, accessibility, architecture and security; what held, what was fixed and what is open is in [Reviews](docs/reviews.md), with the scans that were run and how to run them again.
 
 Before a release these are also checked on Windows:
 
@@ -300,6 +306,7 @@ The Android build is compiled and packaged for each release. Its file pickers, o
 - [Importing from the Evernote application](docs/evernote-local.md)
 - [Synchronization format and limitations](docs/sync.md)
 - [Publishing on F-Droid](docs/fdroid.md)
+- [Reviews: usability, accessibility, architecture, security](docs/reviews.md)
 - [Contributing](CONTRIBUTING.md)
 - [Security policy](SECURITY.md)
 

@@ -440,7 +440,14 @@ try {
   await checkTag.locator('input').check();
   await expect.poll(total).toBe(1);
   await expect(page.locator('.filter-tags-list .checkbox-label')).toHaveCount(1);
+  // Any of the chosen tags instead of all: with one tag the same note, and
+  // the tags offered are those of every note here.
+  await page.getByRole('radio', { name: 'Any of them', exact: true }).check();
+  await expect.poll(total).toBe(1);
+  await expect(checkTag.locator('input')).toBeChecked();
+  await expect(page.getByLabel('Find a tag')).toHaveAttribute('placeholder', 'Find a tag of the notes here…');
   await page.getByRole('button', { name: 'Clear filters', exact: true }).click();
+  await expect(page.getByRole('radio', { name: 'All of them', exact: true })).toBeChecked();
   await expect.poll(total).toBe(before + 1);
   await page.getByLabel('Close filters').click();
   check('the filter offers the tags of the notes listed, and a tag narrows the list');

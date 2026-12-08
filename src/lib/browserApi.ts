@@ -1011,9 +1011,11 @@ function listed(filter: NoteFilter): Note[] {
     )
     .filter((note) => !filter.notebookId || note.notebookId === filter.notebookId)
     .filter((note) => !stackNotebooks || stackNotebooks.has(note.notebookId))
-    .filter((note) =>
-      filter.tagIds.every((id) => note.tags.includes(snapshot.tags.find((tag) => tag.id === id)?.name ?? '')),
-    )
+    .filter((note) => {
+      const has = (id: string) => note.tags.includes(snapshot.tags.find((tag) => tag.id === id)?.name ?? '');
+      if (!filter.tagIds.length) return true;
+      return filter.tagMatch === 'any' ? filter.tagIds.some(has) : filter.tagIds.every(has);
+    })
     .filter((note) => !filter.contains || containsKind(note, filter.contains))
     .filter(matches)
     .sort(order[filter.sort] ?? ((a, b) => b.updatedAt - a.updatedAt || a.id.localeCompare(b.id)));
@@ -1028,7 +1030,10 @@ function listed(filter: NoteFilter): Note[] {
 
 function listingTags(filter: NoteFilter): Record<string, number> {
   const counts: Record<string, number> = {};
-  for (const note of listed(filter)) {
+  // Where any of the chosen tags will do, another tag adds notes: the tags
+  // are those of the listing without its tags.
+  const counted = filter.tagMatch === 'any' ? { ...filter, tagIds: [] } : filter;
+  for (const note of listed(counted)) {
     for (const name of note.tags) {
       const id = snapshot.tags.find((tag) => tag.name === name)?.id;
       if (id) counts[id] = (counts[id] ?? 0) + 1;

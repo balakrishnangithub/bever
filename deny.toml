@@ -1,0 +1,58 @@
+# What `cargo deny check` holds the Rust dependencies to: no known
+# vulnerability, nothing withdrawn by its authors, only licences that go
+# with GPL-3.0-or-later, and nothing from anywhere but crates.io.
+# docs/reviews.md says how it is run.
+
+[graph]
+# The platforms Bever is built for. What only another platform needs (GTK
+# and D-Bus on Linux, which the tests on GitHub run on) is in no Bever
+# that anyone is given.
+targets = [
+    "x86_64-pc-windows-msvc",
+    "aarch64-linux-android",
+    "armv7-linux-androideabi",
+    "i686-linux-android",
+    "x86_64-linux-android",
+]
+
+[advisories]
+version = 2
+yanked = "deny"
+ignore = [
+    # Said on 2026-09-14 to have no maintainer; no flaw is known in it. It
+    # reads the dates of an export and works out days in this device's
+    # time, which has to be tried on a phone when it is replaced (by jiff
+    # or time). Open in docs/reviews.md.
+    { id = "RUSTSEC-2026-0543", reason = "chrono: unmaintained, no known flaw; replacement is planned" },
+]
+
+[licenses]
+version = 2
+confidence-threshold = 0.9
+# All of these may be combined into a work under GPL-3.0-or-later.
+allow = [
+    "0BSD",
+    "Apache-2.0",
+    "BSD-3-Clause",
+    "BSL-1.0",
+    "CC0-1.0",
+    "CDLA-Permissive-2.0",
+    "GPL-3.0-or-later",
+    "ISC",
+    "MIT",
+    "MIT-0",
+    "MPL-2.0",
+    "Unicode-3.0",
+    "Unlicense",
+    "Zlib",
+]
+
+[bans]
+# Tauri's own dependencies come in several versions; that is not ours to mend.
+multiple-versions = "allow"
+wildcards = "deny"
+allow-wildcard-paths = true
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"

@@ -30,4 +30,8 @@ Notes are untrusted input: they come from imported files and from other devices.
 
 Local notes are stored in the current user's application-data directory, not in an application-managed encrypted vault. Device disk encryption and OS account security remain important. Transport to a storage uses HTTPS (see above for the one exception), but the remote Bever copy is not end-to-end encrypted: whoever runs the storage can read it. Evernote encrypted blocks are retained but not decrypted by Bever. The earlier versions of a note that Bever keeps before the note is changed are in the same database on the device; they go when the note is deleted for good, and with **Remove all data from this device**.
 
-The Windows installers and the Android debug APK attached to releases are not code-signed. Verify a download against the `SHA256SUMS.txt` of its release.
+The Windows installers attached to releases are not code-signed. The Android package is signed with the developer's debug key, which is how Android knows a later version to be the same application; it is not a release key. From 1.8.0 the package is not debuggable. Verify a download against the `SHA256SUMS.txt` of its release.
+
+## Reviews and scans
+
+What was found when Bever was held against OWASP MASVS, which scans are run (known vulnerabilities, licences, secrets in the history, CodeQL), with their results and how to run them again, is in [docs/reviews.md](docs/reviews.md). A request is never followed from an `https` address to an `http` one.

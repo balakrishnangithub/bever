@@ -13,6 +13,7 @@ import { createPortal } from 'react-dom';
 
 import { formatBytes } from '../lib/syncProgress';
 import { useBackCloses } from '../lib/useBackCloses';
+import { useModalFocus } from '../lib/useModalFocus';
 import { leaveField } from '../lib/windowHeight';
 import { useLibraryStore } from '../store/useLibraryStore';
 import { parseTable, textOfBytes, type PreviewKind } from './attachmentKind';
@@ -139,6 +140,7 @@ async function load(url: string, kind: Props['kind']): Promise<Loaded> {
  * It lies over the whole window, as the PDF preview does.
  */
 export function FilePreview({ url, name, kind, onClose }: Props) {
+  const modalFocus = useModalFocus<HTMLElement>();
   const allowRemote = useLibraryStore((state) => state.settings.loadRemoteImages);
   const scroller = useRef<HTMLDivElement>(null);
   const [loaded, setLoaded] = useState<Loaded | null>(null);
@@ -322,6 +324,7 @@ export function FilePreview({ url, name, kind, onClose }: Props) {
       onKeyDown={quiet}
     >
       <section
+        ref={modalFocus}
         className={`modal pdf-modal file-preview ${book ? 'paper' : ''}`}
         role="dialog"
         aria-modal="true"

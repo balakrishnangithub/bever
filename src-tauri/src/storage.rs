@@ -356,6 +356,8 @@ pub(crate) async fn remove_storage(
 
 /// Removes the sign-ins of the library's storages from this device, for
 /// when the library itself is removed. Those of a stand-in were never kept.
+/// Android removes an application's data itself, and does not ask for this.
+#[cfg_attr(any(target_os = "android", target_os = "ios"), allow(dead_code))]
 pub(crate) fn forget_sign_ins(destinations: &[Destination]) -> BeverResult<()> {
     for destination in destinations {
         match service(destination) {

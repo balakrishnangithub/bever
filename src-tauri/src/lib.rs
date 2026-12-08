@@ -417,7 +417,20 @@ pub fn run() {
         .manage(Startup::<AppState>::default())
         .register_asynchronous_uri_scheme_protocol("bever", protocol::handle)
         .setup(|app| {
-            let library = Arc::new(Library::open(data_directory(app)?)?);
+            let directory = data_directory(app)?;
+            let library = match Library::open(&directory) {
+                Ok(library) => Arc::new(library),
+                // Without its library there is nothing to show. Leaving
+                // without a word would look like a crash, and the reason is
+                // one the person can often mend: a full disk, a library
+                // another program holds, one written by a newer Bever.
+                Err(error) => {
+                    let message = startup::could_not_open(&error, &directory);
+                    eprintln!("Bever: {message}");
+                    startup::say_and_leave(&message);
+                    return Err(error.into());
+                }
+            };
             // Leftovers of a run that was killed mid-transfer.
             let _ = library.remove_stale_staging();
             files::purge_opened_attachments(app.handle());

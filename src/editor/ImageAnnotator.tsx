@@ -20,6 +20,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent, t
 import { createPortal } from 'react-dom';
 
 import { useBackCloses } from '../lib/useBackCloses';
+import { useModalFocus } from '../lib/useModalFocus';
 import { canvasPngSoon } from './canvasPng';
 import { leaveField } from '../lib/windowHeight';
 
@@ -170,6 +171,7 @@ function paint(context: CanvasRenderingContext2D, loaded: Loaded, marks: SkObjec
  * inside the saved file and is never drawn on.
  */
 export function ImageAnnotator({ bytes, mime, name, onSave, onClose }: Props) {
+  const modalFocus = useModalFocus<HTMLElement>();
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
   const [marks, setMarks] = useState<SkObject[]>([]);
@@ -623,7 +625,13 @@ export function ImageAnnotator({ bytes, mime, name, onSave, onClose }: Props) {
   }
 
   return createPortal(
-    <div className="annotator" role="dialog" aria-modal="true" aria-label={`Annotate ${name}`}>
+    <div
+      className="annotator"
+      role="dialog"
+      aria-modal="true"
+      aria-label={`Annotate ${name}`}
+      ref={modalFocus}
+    >
       <header className="annotator-bar">
         <span className="annotator-name" title={name}>
           {name}

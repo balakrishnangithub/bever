@@ -3,6 +3,7 @@ import { useId } from 'react';
 
 import { importPercent } from '../lib/importProgress';
 import { useBackCloses } from '../lib/useBackCloses';
+import { useModalFocus } from '../lib/useModalFocus';
 import { formatBytes } from '../lib/syncProgress';
 import { useImportStore } from '../store/useImportStore';
 import { useLibraryStore } from '../store/useLibraryStore';
@@ -17,6 +18,7 @@ const INCOMPLETE_SHOWN = 200;
 
 /** Chooses notebooks for the picked exports, shows progress, then a summary. */
 export function ImportDialog() {
+  const modalFocus = useModalFocus<HTMLElement>();
   const {
     phase,
     open,
@@ -67,6 +69,7 @@ export function ImportDialog() {
   return (
     <div className="modal-backdrop" onMouseDown={close}>
       <section
+        ref={modalFocus}
         className="modal import-dialog"
         role="dialog"
         aria-modal="true"

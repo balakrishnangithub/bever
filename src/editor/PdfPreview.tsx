@@ -3,6 +3,7 @@ import { useEffect, useRef, useState, type SyntheticEvent } from 'react';
 import { createPortal } from 'react-dom';
 
 import { useBackCloses } from '../lib/useBackCloses';
+import { useModalFocus } from '../lib/useModalFocus';
 import { leaveField } from '../lib/windowHeight';
 import { MAX_ZOOM, MIN_ZOOM } from './pdfGeometry';
 import { PdfView } from './pdfView';
@@ -27,6 +28,7 @@ const STEP = 1.25;
  * from the note's corner.
  */
 export function PdfPreview({ url, name, onClose }: Props) {
+  const modalFocus = useModalFocus<HTMLElement>();
   const scroller = useRef<HTMLDivElement>(null);
   const pages = useRef<HTMLDivElement>(null);
   const view = useRef<PdfView | null>(null);
@@ -122,6 +124,7 @@ export function PdfPreview({ url, name, onClose }: Props) {
       onKeyDown={quiet}
     >
       <section
+        ref={modalFocus}
         className="modal pdf-modal"
         role="dialog"
         aria-modal="true"

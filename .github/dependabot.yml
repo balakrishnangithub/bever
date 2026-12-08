@@ -1,0 +1,26 @@
+# Once a week, one pull request for each kind of thing Bever is built from
+# that has a newer version, so that the checks of CI say whether it still
+# works. A vulnerability that becomes known is proposed at once, by itself.
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      npm:
+        patterns: ['*']
+  - package-ecosystem: cargo
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      cargo:
+        patterns: ['*']
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ['*']

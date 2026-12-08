@@ -32,7 +32,7 @@ use std::{
 use reqwest::{
     blocking::{Client, RequestBuilder, Response},
     header::HeaderMap,
-    Method,
+    Method, Url,
 };
 
 use super::{Cancel, TransferMetrics};
@@ -85,6 +85,35 @@ pub(crate) struct Transport {
     patience: &'static [Duration],
 }
 
+/// How many times a request is sent on to another address before it is
+/// given up; what reqwest allows by itself.
+const REDIRECTS: usize = 10;
+
+/// Whether a request that was answered with another address goes on to it.
+///
+/// Never from a protected address to an unprotected one: what was asked
+/// over https, with a password or a token in it, is not asked again over
+/// http because a server says so. reqwest takes the sign-in out of a
+/// request that goes to another host, and takes an address of the same
+/// host and port for the same place even when it is no longer protected.
+fn may_follow(from: Option<&str>, to: &str, followed: usize) -> bool {
+    followed <= REDIRECTS && !(from == Some("https") && to != "https")
+}
+
+/// Why a redirect was not followed.
+#[derive(Debug)]
+struct Unprotected;
+
+impl std::fmt::Display for Unprotected {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(
+            "the server sent the request on to an address that is not protected (http), or on too many times",
+        )
+    }
+}
+
+impl std::error::Error for Unprotected {}
+
 impl Transport {
     pub(crate) fn new(service: &'static str) -> Result<Self> {
         let http = Client::builder()
@@ -94,6 +123,13 @@ impl Transport {
             // attachments impossible to transfer.
             .timeout(None)
             .user_agent(concat!("Bever/", env!("CARGO_PKG_VERSION")))
+            .redirect(reqwest::redirect::Policy::custom(|attempt| {
+                let from = attempt.previous().last().map(Url::scheme);
+                if !may_follow(from, attempt.url().scheme(), attempt.previous().len()) {
+                    return attempt.error(Unprotected);
+                }
+                attempt.follow()
+            }))
             .build()?;
         Ok(Self {
             service,
@@ -663,7 +699,7 @@ mod tests {
     use std::{fs::File, io::Write as _, sync::atomic::AtomicUsize};
 
     use super::{
-        testing::{body, respond, serve},
+        testing::{body, respond, respond_with, serve},
         *,
     };
 
@@ -700,6 +736,43 @@ mod tests {
         let message = error.to_string();
         assert!(!message.contains("SECRET-TOKEN"), "{message}");
         assert!(!message.contains("127.0.0.1"), "{message}");
+    }
+
+    #[test]
+    fn a_request_is_never_sent_on_from_a_protected_address_to_an_unprotected_one() {
+        // The first request, which was sent on from nowhere.
+        assert!(may_follow(None, "http", 0));
+        assert!(may_follow(Some("https"), "https", 1));
+        // A stand-in on this computer, and a server in a home that has no
+        // certificate, send on as they like among their own addresses.
+        assert!(may_follow(Some("http"), "http", 1));
+        assert!(may_follow(Some("http"), "https", 1));
+        assert!(!may_follow(Some("https"), "http", 1));
+        assert!(!may_follow(Some("https"), "ftp", 1));
+        // And not for ever.
+        assert!(may_follow(Some("https"), "https", REDIRECTS));
+        assert!(!may_follow(Some("https"), "https", REDIRECTS + 1));
+    }
+
+    #[test]
+    fn a_request_that_is_sent_on_is_followed_to_where_it_was_sent() {
+        let base = serve(move |asked, stream| match asked.path.as_str() {
+            "/here" => respond_with(stream, 302, &[("Location", "/there")], b""),
+            "/there" => respond(stream, 200, b"answer"),
+            _ => respond_with(stream, 302, &[("Location", "/round")], b""),
+        });
+        let transport = transport();
+        let answer = transport
+            .ask(transport.get(&format!("{base}/here")))
+            .unwrap();
+        assert_eq!(answer, b"answer");
+        // One that is sent round and round is given up, and what is said of
+        // it does not name the address.
+        let failure = transport
+            .ask(transport.get(&format!("{base}/round")))
+            .unwrap_err()
+            .to_string();
+        assert!(!failure.contains("127.0.0.1"), "{failure}");
     }
 
     #[test]

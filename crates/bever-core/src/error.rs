@@ -25,6 +25,12 @@ pub enum BeverError {
     /// was done stays done.
     #[error("stopped")]
     Cancelled,
+    /// The library was written by a later Bever in a layout this one does
+    /// not know. It is left as it is.
+    #[error(
+        "this library was last written by a newer version of Bever (its layout is {written}; this version reads up to {known}). Install the newer version again to open it"
+    )]
+    NewerLibrary { written: i64, known: i64 },
 }
 
 impl BeverError {

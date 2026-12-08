@@ -5,6 +5,8 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
+# Built into the application; not a package on crates.io.
+publish = false
 
 [lib]
 name = "bever_lib"
@@ -44,8 +46,9 @@ tauri = { version = "2", features = ["tray-icon"] }
 tauri-plugin-single-instance = "2"
 
 [target.'cfg(windows)'.dependencies]
-# Asks Windows to stay awake while a synchronization runs.
-windows-sys = { version = "0.61", features = ["Win32_System_Power"] }
+# Asks Windows to stay awake while a synchronization runs, and says in a
+# message of Windows' own why Bever could not start.
+windows-sys = { version = "0.61", features = ["Win32_System_Power", "Win32_UI_WindowsAndMessaging"] }
 
 [dev-dependencies]
 tempfile = "3"

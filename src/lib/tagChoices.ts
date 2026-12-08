@@ -47,6 +47,10 @@ function standing(name: string, typed: string): number | null {
  * has to be on a note, so a tag none of them has would leave nothing.
  * `all` offers those too. What is typed narrows the offer to the names that
  * have it, those that begin with it first.
+ *
+ * Where a note need have only one of the chosen tags, `onNotes` is given
+ * for the listing without its tags: a tag then adds its notes, and one that
+ * no note there has adds nothing.
  */
 export function tagChoices(
   tags: Tag[],

@@ -5,6 +5,31 @@ import { api } from '../lib/api';
 import { tagChoices, type TagChoice } from '../lib/tagChoices';
 import { useBackCloses } from '../lib/useBackCloses';
 import { useLibraryStore } from '../store/useLibraryStore';
+import type { TagMatch } from '../types';
+
+/**
+ * What can be typed in the search box beyond plain words, each with what it
+ * finds. The README has all of it; this is what is asked for most.
+ */
+const SEARCH_WORDS: [string, string][] = [
+  ['roadmap plan', 'Notes with both words. A word also finds words that begin with it.'],
+  ['"exact phrase"', 'These words, in this order.'],
+  ['any: alpha beta', 'Notes with either word.'],
+  ['-draft', 'Notes without the word.'],
+  ['intitle:meeting', 'The word in the title.'],
+  ['tag:receipt -tag:paid', 'With one tag and without another.'],
+  ['notebook:Personal stack:Work', 'In a notebook; in a stack.'],
+  ['created:2026-01-01..2026-12-31', 'Made between two days.'],
+  ['updated:week created:day-1', 'Changed since this week began; made since yesterday.'],
+  ['contains:checklist', 'Also images, audio, video, pdf, files, code, tables, links.'],
+  ['todo:false', 'With a box that is not ticked yet.'],
+];
+
+/** The two answers to which of the chosen tags a note must have. */
+const MATCHES: { value: TagMatch; label: string; means: string }[] = [
+  { value: 'all', label: 'All of them', means: 'Lists the notes that have every chosen tag' },
+  { value: 'any', label: 'Any of them', means: 'Lists the notes that have at least one of the chosen tags' },
+];
 
 export function FilterPanel({ onClose }: { onClose: () => void }) {
   const filter = useLibraryStore((state) => state.filter);
@@ -21,6 +46,22 @@ export function FilterPanel({ onClose }: { onClose: () => void }) {
   const body = useRef<HTMLDivElement>(null);
   useBackCloses(true, onClose);
   const tagsGroup = useRef<HTMLDivElement>(null);
+  // Escape closes the panel, from in it and from the button that opened it.
+  // A dialog or a menu over the screen takes Escape for itself, and so does
+  // the place to type a tag in while something is typed there.
+  const closing = useRef(onClose);
+  useEffect(() => {
+    closing.current = onClose;
+  });
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.defaultPrevented) return;
+      if (document.querySelector('.modal-backdrop, .context-menu')) return;
+      closing.current();
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
+  }, []);
 
   // The tags of the notes listed are those of the whole listing, which only
   // the library knows; they are asked for again with each listing that
@@ -43,6 +84,10 @@ export function FilterPanel({ onClose }: { onClose: () => void }) {
   }, [listed]);
 
   const all = showAll || unknown;
+  // Where any of the chosen tags will do, the tags offered are those of the
+  // notes of the place, the listed ones and the ones another tag would add.
+  const widening = filter.tagMatch === 'any' && filter.tagIds.length > 0;
+  const these = widening ? 'the notes here' : 'these notes';
   const choices = useMemo(
     () => tagChoices(tags, filter.tagIds, unknown ? everywhere : (onNotes ?? {}), typed, all),
     [tags, filter.tagIds, unknown, everywhere, onNotes, typed, all],
@@ -54,18 +99,17 @@ export function FilterPanel({ onClose }: { onClose: () => void }) {
     const others = choices.elsewhere === 1 ? '1 other tag does' : `${choices.elsewhere} other tags do`;
     if (choices.offered.length === 0) {
       if (!finding) {
-        return choices.chosen.length
-          ? 'The notes listed have no other tags.'
-          : 'None of the notes listed has a tag.';
+        if (!choices.chosen.length) return 'None of the notes listed has a tag.';
+        return widening ? 'The notes here have no other tags.' : 'The notes listed have no other tags.';
       }
       return choices.elsewhere > 0
-        ? `No tag of these notes has “${finding}” in its name. ${others}.`
+        ? `No tag of ${these} has “${finding}” in its name. ${others}.`
         : `No tag has “${finding}” in its name.`;
     }
     if (choices.elsewhere === 0) return null;
     return choices.elsewhere === 1
-      ? `1 more tag with “${finding}” in its name is on none of these notes.`
-      : `${choices.elsewhere} more tags with “${finding}” in their names are on none of these notes.`;
+      ? `1 more tag with “${finding}” in its name is on none of ${these}.`
+      : `${choices.elsewhere} more tags with “${finding}” in their names are on none of ${these}.`;
   })();
 
   const dateValue = (timestamp: number | null) => {
@@ -94,7 +138,17 @@ export function FilterPanel({ onClose }: { onClose: () => void }) {
         onChange={(event) => toggleTag(tag.id, event.target.checked)}
       />
       <span>{tag.name}</span>
-      <small title={unknown ? 'Notes with this tag' : 'Notes listed that have this tag'}>{count}</small>
+      <small
+        title={
+          unknown
+            ? 'Notes with this tag'
+            : widening
+              ? 'Notes here that have this tag'
+              : 'Notes listed that have this tag'
+        }
+      >
+        {count}
+      </small>
     </label>
   );
 
@@ -113,6 +167,7 @@ export function FilterPanel({ onClose }: { onClose: () => void }) {
               updatedFrom: null,
               updatedTo: null,
               tagIds: [],
+              tagMatch: 'all',
               includeTrash: false,
             });
           }}
@@ -127,6 +182,19 @@ export function FilterPanel({ onClose }: { onClose: () => void }) {
           by itself inside it took a finger's swipe for one or the other, and
           at its end for neither. */}
       <div className="filter-body" ref={body}>
+        <details className="filter-help">
+          <summary>What the search box understands</summary>
+          <dl>
+            {SEARCH_WORDS.map(([words, finds]) => (
+              <div key={words}>
+                <dt>
+                  <code>{words}</code>
+                </dt>
+                <dd>{finds}</dd>
+              </div>
+            ))}
+          </dl>
+        </details>
         <label>
           Contains
           <select
@@ -191,16 +259,35 @@ export function FilterPanel({ onClose }: { onClose: () => void }) {
         </label>
         <div className="filter-tags" role="group" aria-label="Tags" ref={tagsGroup}>
           <div className="filter-tags-head">
-            <p>
-              Tags <span>(all selected tags must match)</span>
-            </p>
+            <div className="filter-tags-title">
+              <p>Tags</p>
+              {tags.length > 0 && (
+                <div
+                  className="filter-tags-match"
+                  role="radiogroup"
+                  aria-label="Which of the chosen tags a note must have"
+                >
+                  {MATCHES.map(({ value, label, means }) => (
+                    <label key={value} title={means}>
+                      <input
+                        type="radio"
+                        name="filter-tag-match"
+                        checked={filter.tagMatch === value}
+                        onChange={() => void setFilter({ tagMatch: value })}
+                      />
+                      <span>{label}</span>
+                    </label>
+                  ))}
+                </div>
+              )}
+            </div>
             {tags.length > 0 && (
               <div className="filter-tags-find">
                 <Search aria-hidden="true" />
                 <input
                   type="search"
                   aria-label="Find a tag"
-                  placeholder={all ? 'Find a tag…' : 'Find a tag of these notes…'}
+                  placeholder={all ? 'Find a tag…' : `Find a tag of ${these}…`}
                   value={typed}
                   autoCapitalize="none"
                   autoComplete="off"
@@ -239,7 +326,7 @@ export function FilterPanel({ onClose }: { onClose: () => void }) {
               {note && <p className="filter-tags-note">{note}</p>}
               {!unknown && (
                 <button className="text-button" onClick={() => setShowAll((value) => !value)}>
-                  {showAll ? 'Show only the tags of these notes' : `Show all ${tags.length} tags`}
+                  {showAll ? `Show only the tags of ${these}` : `Show all ${tags.length} tags`}
                 </button>
               )}
             </div>

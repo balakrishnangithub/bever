@@ -268,7 +268,7 @@ export function Sidebar({ open: visible, onClose, onSettings, onOrganize }: Prop
         tabIndex={-1}
         onClick={onClose}
       />
-      <aside className={`sidebar ${visible ? 'is-open' : ''}`}>
+      <aside className={`sidebar ${visible ? 'is-open' : ''}`} aria-label="Library">
         <div className="brand">
           <img className="brand-mark" src="/bever.svg" alt="" />
           <span>Bever</span>

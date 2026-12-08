@@ -1,0 +1,29 @@
+# What osv-scanner is told to pass over, each with the reason. It reads the
+# lock files whole, so it also sees what is built only for Linux, where the
+# tests on GitHub run and for which no Bever is given out; `cargo deny`
+# (deny.toml) looks at the platforms Bever is built for. docs/reviews.md
+# says how both are run.
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0543"
+reason = "chrono: said to have no maintainer; no flaw is known in it. Its replacement is open in docs/reviews.md."
+
+[[IgnoredVulns]]
+id = "GHSA-wrw7-89jp-8q8g"
+reason = "glib (also RUSTSEC-2024-0429): part of GTK, built only for Linux. No Bever for Linux is given out."
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2024-0370"
+reason = "proc-macro-error: no maintainer; used while GTK's bindings are compiled, for Linux only, and not part of any program."
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0370"
+reason = "zvariant: no maintainer; part of D-Bus, built only for Linux."
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0371"
+reason = "zbus_names: no maintainer; part of D-Bus, built only for Linux."
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0372"
+reason = "zvariant_derive: no maintainer; part of D-Bus, built only for Linux."

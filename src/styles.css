@@ -17,11 +17,14 @@
   --panel-strong: #fff;
   --sidebar: #f1eee7;
   --ink: #26221e;
-  --muted: #776f66;
-  --faint: #a39b91;
+  --muted: #665e56;
+  --faint: #736b62;
   --line: #e4dfd6;
   --soft-line: #ece8e0;
   --accent: #a3501e;
+  /* What is written on the accent colour: white on the dark one of a light
+     screen, dark on the light one of a dark screen. */
+  --on-accent: #fff;
   --accent-strong: #7f3c14;
   --accent-soft: #f6e7da;
   --lime: #f3dfae;
@@ -38,13 +41,15 @@
 
 :root[data-theme='dark'] {
   color-scheme: dark;
+  --on-accent: #2a1a0e;
+  --found-strength: 30%;
   --bg: #1b1917;
   --panel: #211f1c;
   --panel-strong: #2a2723;
   --sidebar: #181614;
   --ink: #f1ece4;
   --muted: #b3aa9e;
-  --faint: #867d72;
+  --faint: #a0978c;
   --line: #3d3832;
   --soft-line: #322e29;
   --accent: #e0a070;
@@ -58,13 +63,15 @@
 @media (prefers-color-scheme: dark) {
   :root[data-theme='system'] {
     color-scheme: dark;
+    --on-accent: #2a1a0e;
+    --found-strength: 30%;
     --bg: #1b1917;
     --panel: #211f1c;
     --panel-strong: #2a2723;
     --sidebar: #181614;
     --ink: #f1ece4;
     --muted: #b3aa9e;
-    --faint: #867d72;
+    --faint: #a0978c;
     --line: #3d3832;
     --soft-line: #322e29;
     --accent: #e0a070;
@@ -175,7 +182,7 @@ svg {
   padding: 11px 13px;
   border-radius: 9px;
   background: var(--accent);
-  color: #fff;
+  color: var(--on-accent);
   font-size: 14px;
   font-weight: 650;
   box-shadow: 0 3px 10px rgba(127, 60, 20, 0.15);
@@ -185,7 +192,7 @@ svg {
 }
 .new-note-button span {
   margin-left: auto;
-  color: rgba(255, 255, 255, 0.65);
+  color: color-mix(in srgb, var(--on-accent) 90%, var(--accent));
   font-size: 12px;
   font-weight: 500;
 }
@@ -248,8 +255,8 @@ svg {
 .section-add {
   display: grid;
   place-items: center;
-  width: 22px;
-  height: 20px;
+  width: 24px;
+  height: 24px;
   color: var(--faint);
 }
 .section-actions svg,
@@ -484,7 +491,7 @@ kbd {
   height: 15px;
   border-radius: 8px;
   background: var(--accent);
-  color: #fff;
+  color: var(--on-accent);
   font-size: 10px;
 }
 .notes-tools select {
@@ -706,7 +713,7 @@ kbd {
   padding: 8px 14px;
   border-radius: 7px;
   background: var(--accent);
-  color: #fff;
+  color: var(--on-accent);
   font-size: 12px;
 }
 .empty-list button svg {
@@ -750,6 +757,10 @@ kbd {
   overscroll-behavior: contain;
   touch-action: pan-x pan-y;
   scrollbar-width: thin;
+  /* A tag that is chosen goes to the top of the list. A panel that kept
+     the rows under it where they were would move down by a row, and the
+     tag just chosen would be under the heading. */
+  overflow-anchor: none;
 }
 .filter-panel label {
   display: grid;
@@ -787,6 +798,34 @@ kbd {
   color: var(--accent);
   font-size: 12px;
 }
+/* The words the search box understands, folded away until asked for. */
+.filter-help {
+  margin-bottom: 10px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.filter-help summary {
+  padding: 3px 0;
+  color: var(--accent);
+  cursor: pointer;
+}
+.filter-help dl {
+  display: grid;
+  gap: 7px;
+  margin: 8px 0 4px;
+}
+.filter-help dt code {
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--bg);
+  color: var(--ink);
+  font-size: 11.5px;
+  overflow-wrap: anywhere;
+}
+.filter-help dd {
+  margin: 2px 0 0;
+  line-height: 1.45;
+}
 .filter-tags {
   border-top: 1px solid var(--soft-line);
 }
@@ -798,16 +837,67 @@ kbd {
   padding: 10px 0 8px;
   background: var(--panel-strong);
 }
-.filter-tags-head > p {
+/* A dialog that has focus as a whole, before anything in it has, is not
+   drawn with a ring of its own: it is the thing in front already. */
+[role='dialog']:focus {
+  outline: none;
+}
+.filter-tags-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 10px;
+}
+.filter-tags-title > p {
   margin: 0;
   color: var(--ink);
   font-size: 12px;
   font-weight: 650;
 }
-.filter-tags-head > p span {
-  color: var(--faint);
-  font-size: 10px;
+/* Two answers side by side, the one in force filled in. The radio buttons
+   are there for the keyboard and for what reads the screen, and are not
+   drawn: the labels are what is pressed. */
+.filter-tags-match {
+  display: inline-flex;
+  padding: 2px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--panel);
+}
+.filter-panel .filter-tags-match label {
+  display: block;
+  position: relative;
+  margin: 0;
+  cursor: pointer;
+}
+.filter-panel .filter-tags-match input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+.filter-tags-match span {
+  display: block;
+  padding: 3px 9px;
+  border-radius: 5px;
+  color: var(--muted);
+  font-size: 11px;
   font-weight: 400;
+  line-height: 1.5;
+  white-space: nowrap;
+}
+.filter-tags-match input:checked + span {
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+  font-weight: 600;
+}
+.filter-tags-match input:focus-visible + span {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 .filter-tags-find {
   display: flex;
@@ -894,6 +984,10 @@ kbd {
 }
 /* Under a finger a row is as tall as a finger is wide. */
 @media (pointer: coarse) {
+  .filter-tags-match span {
+    padding: 8px 12px;
+    font-size: 13px;
+  }
   .filter-tags-list .checkbox-label {
     min-height: 40px;
     font-size: 13px;
@@ -1417,15 +1511,20 @@ kbd {
   margin: 3px 0;
 }
 .note-prose ul[data-type='taskList'] {
-  padding-left: 4px;
+  padding-left: 0;
   list-style: none;
 }
 .note-prose ul[data-type='taskList'] > li {
   display: flex;
-  gap: 9px;
+  gap: 4px;
 }
 .note-prose ul[data-type='taskList'] > li > label {
-  margin-top: 4px;
+  display: grid;
+  flex: 0 0 24px;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  cursor: pointer;
 }
 .note-prose ul[data-type='taskList'] > li > div {
   flex: 1;
@@ -1834,7 +1933,7 @@ kbd {
 }
 .primary-action {
   background: var(--accent);
-  color: white;
+  color: var(--on-accent);
 }
 .secondary-action {
   border: 1px solid var(--line);
@@ -2977,10 +3076,18 @@ kbd {
   width: 13px;
   height: 13px;
 }
+/* What was searched for, marked where it was found: the note's own ink on
+   a yellow that leaves it readable on a light screen and on a dark one. */
 .note-open mark {
   border-radius: 2px;
-  background: color-mix(in srgb, #f5c842 45%, transparent);
-  color: inherit;
+  background: color-mix(in srgb, #f5c842 var(--found-strength, 45%), transparent);
+  color: var(--ink);
+}
+/* On the colour of a chosen note the date and the notebook are written as
+   the passage above them is. */
+.note-card.selected .note-card-meta,
+.note-card.checked .note-card-meta {
+  color: var(--muted);
 }
 .list-loading {
   margin: 8px 0 0;
@@ -3379,6 +3486,16 @@ kbd {
   margin: 14px 0 0;
   color: var(--faint);
   font-size: 12px;
+}
+.settings-help {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 4px 18px;
+  margin: 16px 3px 0;
+}
+.settings-help .text-button {
+  min-height: 24px;
 }
 .settings-version {
   margin: 14px 3px 0;
@@ -4001,7 +4118,7 @@ kbd {
 .annotator-actions button.primary {
   border-color: var(--accent);
   background: var(--accent);
-  color: #ffffff;
+  color: var(--on-accent);
 }
 .annotator-actions button:disabled {
   opacity: 0.45;
@@ -5146,7 +5263,7 @@ span.stack-toggle {
   margin: 0;
 }
 .section-fold {
-  width: 20px;
+  width: 24px;
   height: 30px;
   border-radius: 5px;
 }
@@ -5172,8 +5289,8 @@ span.stack-toggle {
   margin: 0 10px 8px 24px;
 }
 .stack-toggle {
-  width: 20px;
-  flex: 0 0 20px;
+  width: 24px;
+  flex: 0 0 24px;
 }
 .notebook-row .tree-row,
 .stack-row.notebook-row .tree-row {

@@ -20,6 +20,7 @@ import {
 } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { inflateRawSync } from 'node:zlib';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const { version } = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
@@ -40,6 +41,10 @@ const artifacts = [
     name: `Bever_${version}_arm64-debug.apk`,
     // An APK without the native library installs and then crashes at start.
     mustContain: 'lib/arm64-v8a/libbever_lib.so',
+    // A package that is given to people is not open to a debugger: it is
+    // built with -PbeverPublished (see scripts/sync-android-source.cjs),
+    // and its manifest then has no such mark.
+    manifestMustNotSay: 'debuggable',
   },
 ];
 
@@ -60,6 +65,43 @@ function zipEntries(path) {
     offset += 46 + nameLength + extraLength + commentLength;
   }
   return names;
+}
+
+/** One file of a ZIP file, as it was before it was packed. */
+function zipEntry(path, wanted) {
+  const data = readFileSync(path);
+  const end = data.lastIndexOf(Buffer.from([0x50, 0x4b, 0x05, 0x06]));
+  if (end < 0) throw new Error(`${path} is not a ZIP file`);
+  const count = data.readUInt16LE(end + 10);
+  let offset = data.readUInt32LE(end + 16);
+  for (let index = 0; index < count; index += 1) {
+    const method = data.readUInt16LE(offset + 10);
+    const packed = data.readUInt32LE(offset + 20);
+    const nameLength = data.readUInt16LE(offset + 28);
+    const extraLength = data.readUInt16LE(offset + 30);
+    const commentLength = data.readUInt16LE(offset + 32);
+    const local = data.readUInt32LE(offset + 42);
+    if (data.toString('utf8', offset + 46, offset + 46 + nameLength) === wanted) {
+      // The file's own header says how long its name and extra field are.
+      const start = local + 30 + data.readUInt16LE(local + 26) + data.readUInt16LE(local + 28);
+      const bytes = data.subarray(start, start + packed);
+      if (method === 0) return bytes;
+      if (method === 8) return inflateRawSync(bytes);
+      throw new Error(`${wanted} in ${path} is packed in a way that is not read here`);
+    }
+    offset += 46 + nameLength + extraLength + commentLength;
+  }
+  throw new Error(`${path} has no ${wanted}`);
+}
+
+/**
+ * Whether the manifest of an Android package uses an attribute. A manifest
+ * in a package is a table of the words it uses and then the elements; a
+ * word that is in the table, as one byte a letter or as two, is used.
+ */
+function manifestSays(path, word) {
+  const manifest = zipEntry(path, 'AndroidManifest.xml');
+  return manifest.includes(Buffer.from(word, 'utf8')) || manifest.includes(Buffer.from(word, 'utf16le'));
 }
 
 function sha256(path) {
@@ -96,6 +138,11 @@ for (const artifact of artifacts) {
   }
   if (artifact.mustContain && !zipEntries(source).includes(artifact.mustContain)) {
     throw new Error(`${artifact.source} does not contain ${artifact.mustContain}`);
+  }
+  if (artifact.manifestMustNotSay && manifestSays(source, artifact.manifestMustNotSay)) {
+    throw new Error(
+      `${artifact.source} is ${artifact.manifestMustNotSay}: package it with -PbeverPublished (see the README)`,
+    );
   }
   copyFileSync(source, join(release, artifact.name));
   delivered.push(artifact.name);

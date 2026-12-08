@@ -185,11 +185,16 @@ export interface SavedNote {
 export type NoteSort =
   'relevance' | 'updatedDesc' | 'updatedAsc' | 'createdDesc' | 'createdAsc' | 'titleAsc' | 'titleDesc';
 
+/** Which of the tags a listing is narrowed by a note must have. */
+export type TagMatch = 'all' | 'any';
+
 export interface NoteFilter {
   query: string;
   notebookId: string | null;
   stackId: string | null;
   tagIds: string[];
+  /** Whether a note must have all of `tagIds` or any of them. */
+  tagMatch: TagMatch;
   includeTrash: boolean;
   trashOnly: boolean;
   createdFrom: number | null;
@@ -210,6 +215,7 @@ export const emptyFilter: NoteFilter = {
   notebookId: null,
   stackId: null,
   tagIds: [],
+  tagMatch: 'all',
   includeTrash: false,
   trashOnly: false,
   createdFrom: null,

@@ -12,6 +12,7 @@
 //! So the state is kept here, in a place that exists before any window does,
 //! and whoever asks for it before it is there waits for it.
 use std::{
+    path::Path,
     sync::{Condvar, Mutex, OnceLock, PoisonError},
     time::Instant,
 };
@@ -20,6 +21,58 @@ pub(crate) struct Startup<T> {
     value: OnceLock<T>,
     opened: Mutex<bool>,
     changed: Condvar,
+}
+
+/// What is said when the library cannot be opened: that Bever cannot
+/// start, why, and where the library is, so that it can be looked at.
+pub(crate) fn could_not_open(error: &dyn std::fmt::Display, directory: &Path) -> String {
+    let reason = error.to_string();
+    let mut letters = reason.chars();
+    let reason = match letters.next() {
+        Some(first) => first.to_uppercase().chain(letters).collect::<String>(),
+        None => "The reason is not known".to_owned(),
+    };
+    let stop = if reason.ends_with(['.', '!', '?']) {
+        ""
+    } else {
+        "."
+    };
+    format!(
+        "Bever could not open its library, so it cannot start.\n\n{reason}{stop}\n\nThe library is in:\n{}",
+        directory.display()
+    )
+}
+
+/// Says why Bever cannot start, in a message of the system's own, and ends
+/// the application when it has been read. Where the system has no such
+/// message to give from here (Android), it returns and set-up fails as it
+/// did before.
+pub(crate) fn say_and_leave(message: &str) {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            MessageBoxW, MB_ICONERROR, MB_OK, MB_SETFOREGROUND,
+        };
+        let wide = |text: &str| {
+            text.encode_utf16()
+                .chain(std::iter::once(0))
+                .collect::<Vec<u16>>()
+        };
+        let (text, title) = (wide(message), wide("Bever"));
+        // SAFETY: both are UTF-16 strings that end in a zero and live until
+        // the call returns; the message has no window that owns it.
+        unsafe {
+            MessageBoxW(
+                std::ptr::null_mut(),
+                text.as_ptr(),
+                title.as_ptr(),
+                MB_OK | MB_ICONERROR | MB_SETFOREGROUND,
+            );
+        }
+        std::process::exit(1);
+    }
+    #[cfg(not(windows))]
+    let _ = message;
 }
 
 impl<T> Default for Startup<T> {
@@ -70,6 +123,20 @@ impl<T> Startup<T> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn why_bever_cannot_start_is_said_in_a_sentence_with_where_the_library_is() {
+        let directory = std::path::Path::new("somewhere");
+        let said = super::could_not_open(&"database error: file is not a database", directory);
+        assert_eq!(
+            said,
+            "Bever could not open its library, so it cannot start.\n\nDatabase error: file is not a database.\n\nThe library is in:\nsomewhere"
+        );
+        // A reason that is a sentence already is not given a second stop.
+        let said = super::could_not_open(&"The disk is full.", directory);
+        assert!(said.contains("\n\nThe disk is full.\n\n"));
+        assert!(super::could_not_open(&"", directory).contains("The reason is not known."));
+    }
+
     use std::{
         sync::{
             atomic::{AtomicUsize, Ordering},

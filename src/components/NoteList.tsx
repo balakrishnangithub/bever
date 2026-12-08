@@ -72,6 +72,13 @@ export function NoteList({ onOpenSidebar }: { onOpenSidebar: () => void }) {
   const [organizationAction, setOrganizationAction] = useState<NoteOrganizationAction | null>(null);
   const [organizationMessage, setOrganizationMessage] = useState<string | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
+  const filtersButton = useRef<HTMLButtonElement>(null);
+  /** Closes the filters; the keyboard, if it was in them, is on their button again. */
+  const closeFilters = () => {
+    const within = document.activeElement?.closest('.filter-panel');
+    setFiltersOpen(false);
+    if (within) filtersButton.current?.focus();
+  };
   // The list is as long as the listing, whatever part of it is loaded: its
   // scroll bar shows where in the whole one is, and moved to the end shows
   // the last note.
@@ -98,7 +105,7 @@ export function NoteList({ onOpenSidebar }: { onOpenSidebar: () => void }) {
   const notes = useMemo(() => rows.filter((row): row is NoteSummary => row !== undefined), [rows]);
 
   // A different listing starts at its top.
-  const listingKey = `${filter.notebookId}|${filter.stackId}|${filter.tagIds.join(',')}|${filter.trashOnly}|${filter.sort}`;
+  const listingKey = `${filter.notebookId}|${filter.stackId}|${filter.tagIds.join(',')}|${filter.tagMatch}|${filter.trashOnly}|${filter.sort}`;
   useEffect(() => {
     scrollRef.current?.scrollTo({ top: 0 });
   }, [listingKey]);
@@ -113,7 +120,7 @@ export function NoteList({ onOpenSidebar }: { onOpenSidebar: () => void }) {
           ? overview.tags
               .filter((tag) => filter.tagIds.includes(tag.id))
               .map((tag) => tag.name)
-              .join(' + ')
+              .join(filter.tagMatch === 'any' ? ' or ' : ' + ')
           : 'All notes';
   // Until a listing has arrived it is not known to be empty.
   const waiting = listLoading && total === 0;
@@ -175,7 +182,7 @@ export function NoteList({ onOpenSidebar }: { onOpenSidebar: () => void }) {
   };
 
   return (
-    <section className="notes-panel">
+    <section className="notes-panel" aria-label="Notes">
       <header className="notes-header">
         <button className="icon-button mobile-menu" onClick={onOpenSidebar} aria-label="Open navigation">
           <Menu />
@@ -245,6 +252,7 @@ export function NoteList({ onOpenSidebar }: { onOpenSidebar: () => void }) {
       )}
       <div className="notes-tools">
         <button
+          ref={filtersButton}
           className={filtersOpen || filterCount ? 'active' : ''}
           aria-expanded={filtersOpen}
           onClick={() => setFiltersOpen((value) => !value)}
@@ -365,7 +373,7 @@ export function NoteList({ onOpenSidebar }: { onOpenSidebar: () => void }) {
           {organizationMessage}
         </p>
       )}
-      {filtersOpen && <FilterPanel onClose={() => setFiltersOpen(false)} />}
+      {filtersOpen && <FilterPanel onClose={closeFilters} />}
       {organizationAction && (
         <OrganizationDialog
           action={organizationAction}
@@ -434,7 +442,6 @@ export function NoteList({ onOpenSidebar }: { onOpenSidebar: () => void }) {
                     </label>
                     <button
                       className={`note-open ${note.thumbnail ? 'with-thumbnail' : ''}`}
-                      aria-label={`Open note ${note.title || 'Untitled'}`}
                       aria-current={selectedNote?.id === note.id}
                       onClick={() => void selectNote(note.id)}
                     >

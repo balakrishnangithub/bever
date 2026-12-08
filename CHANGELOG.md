@@ -1,5 +1,62 @@
 # Changelog
 
+## 1.8.0 — 2026-12-08
+
+Notes can be listed by any of several tags as well as by all of them. Bever was reviewed against four checklists that are not its own, for usability (Nielsen's heuristics), accessibility (WCAG 2.2 AA), architecture (ISO/IEC 25010) and security (OWASP MASVS), and scanned for known vulnerabilities, licences and secrets; what was found is fixed here or recorded as open in [docs/reviews.md](docs/reviews.md).
+
+### Added
+
+- **All of them, or any of them.** With several tags ticked in the filter panel, the list has the notes that have all of them, as before, or the notes that have any of them. With any of them a tag adds its notes, so the panel offers the tags of every note of the place and not only of those listed, each with how many notes it stands for. The title of the list joins the tags with "+" or with "or". **Clear filters** goes back to all of them.
+- **What the search box understands** is in the filter panel, folded away until it is asked for: words and phrases, `any:`, `-`, `intitle:`, `tag:`, `notebook:`, `stack:`, dates, `contains:` and `todo:`.
+- **Guide**, **Report a problem** and **Privacy** in Settings open the pages in the browser.
+- Escape closes the filter panel, and leaves the keyboard on the button that opened it. While something is typed to find a tag, the first Escape clears that.
+
+### Changed
+
+- **Text is easier to read.** Dates, hints, the headings of the sidebar's boxes and other text that says less than the rest had too little contrast with what it is written on; all text now has 4.5 to 1 or more, on a light screen and on a dark one. On a dark screen the **New note** button and others of the accent colour are written in dark, where white could hardly be read.
+- **Dialogs work with a keyboard.** A dialog takes the keyboard when it opens, Tab stays among its own controls, and when it closes the keyboard is back on what opened it. This is so for Settings, the import, the dialogs that ask and confirm, the previews, and the editors of pictures and sketches.
+- **Small buttons are larger.** The arrows that fold a box, a stack or a tag in the sidebar, and the buttons for a new notebook and a new stack, are 24 pixels. A checklist's box is pressed in 24 pixels around it.
+- For programs that read the screen: a note in the list is named by what it shows, its title first, where it was "Open note" and the title; and the sidebar, the list, the note's information and the screens of notebooks and tags are named regions.
+- On a phone, a tag that is ticked after typing its name is to be seen at the top of the list, where the panel moved down by a row and hid it.
+
+### Fixed
+
+- **Google Drive could not be added on Android.** The package did not claim the link by which Google's sign-in comes back to Bever, so the sign-in ended in the browser. It does now. This was so in 1.7.0, where the sign-in on Android had not been tried.
+- **A library that cannot be opened is said so**, on Windows, with the reason and where the library is: a disk that is full, a file another program holds, a database that is damaged. Before, Bever ended without a word.
+
+### Security
+
+- **A request is never followed from a protected address to an unprotected one.** A server that answered a request over `https` by sending it on to `http` at the same host and port was followed, with the password or token of the request. Such an answer is now a failure, said in words. Only the server that had the password already could give that answer.
+- **The Android package is not debuggable.** The published package was a debug build, which lets a computer attached to an unlocked phone with USB debugging allowed read the application's own files. It is built without that, and `npm run release:package` refuses a package that has it. It is signed with the same key as before, so it installs over 1.7.0.
+- `scraper` 0.29 in place of 0.24, which brought an unmaintained crate; a crate that was withdrawn by its authors is replaced.
+- Scans that now run on GitHub: CodeQL on every change, and once a week `cargo deny` (advisories, licences, sources), `osv-scanner` and the signatures of the npm packages, beside `cargo audit` and `npm audit`. Dependabot proposes newer versions once a week.
+
+### Compatibility
+
+- **Nothing changes in a library's folder at a storage.** Devices that run 1.0.0 to 1.7.0 go on synchronizing with the same folder beside devices that run this version.
+- **The database says which layout it has**, from the first time this version opens it. Earlier versions do not read that and open the library as before. A later version that changes the layout in a way an older one would read wrongly will raise the number, and this version will then refuse such a library in words instead of opening it; nothing raises it now.
+- The Android package is signed with the same key and is named as before.
+- For those who drive the interface by its names: a note in the list is a button named by its content, no longer "Open note …", and the screens of notebooks and tags are `main`, no longer a region.
+- For those building on `bever-core`: `NoteFilter` has `tag_match` (`TagMatch::All`, the default, or `Any`); `BeverError` has `NewerLibrary`.
+
+### What was verified
+
+- **Import is unchanged by the newer HTML reader.** All 164 private sample exports (10.1 GB, 5,667 notes) were imported by the import program of 1.7.0 and by this one, and the two libraries compared: every note has the same title, text, stored page, attributes, tags and attachments.
+- **Accessibility.** axe-core 4.14.1 finds one thing in 62 views of the demonstration (sixteen surfaces, wide and phone-sized, light and dark), where it found six kinds before: the box of a checklist, which is pressed by the label around it. By keyboard: Tab through the list and a note, Settings, the filters, the screen of notebooks and the import shows focus at every stop and none covered; Settings takes focus, keeps it through 80 presses of Tab, and gives it back; Escape closes the filter panel from in it and from its button. No surface is wider than a window of 320 pixels, or than the wide window at 200 %.
+- **In the built Windows application,** with a library in a temporary folder: 28 checks with an empty library and 33 with a private export, among them a listing by one tag with any of them asked for; 24 and 23 checks of synchronization with stand-ins for pCloud, Google Drive and a WebDAV server. Started on a file that is not a database, it says "Bever could not open its library, so it cannot start", the reason and the folder, and ends when OK is pressed.
+- **Against pCloud itself,** in folders made for the tests and removed after them: the WebDAV self-test passed (214 requests). The pCloud self-test passed in three runs of four; in the first, four checks failed that follow from one listing that pCloud gave as it was before a file was stored, which the run after it made good. It did not happen again.
+- **The Android package** was built from the released source and read: version code 1008000, not debuggable, claiming the links `bever:` and `io.github.balakrishnangithub.bever:`, signed with the key 1.7.0 was signed with.
+- Automated: 222 tests of the Rust core and 13 of its round trips through ENEX, 29 of the native shell, 289 of the interface, and the browser check. `cargo audit`, `cargo deny check`, `npm audit`, `npm audit signatures` and `osv-scanner` find nothing; `gitleaks` finds nothing in the history.
+
+### Not verified
+
+- **On a phone.** Nothing of this was run on Android. That the package is not debuggable changes nothing in what it does, and it was not started. The sign-in to Google on Android now has the link it comes back by, and was still never made on a phone.
+- **With a screen reader.** Neither NVDA nor TalkBack was used; the names, regions and focus were checked by program.
+- **Google Drive itself** was not asked again for this version: its self-test needs a sign-in in the browser. The client it shares with pCloud and WebDAV, which is what changed, was run against those two.
+- **CodeQL** runs for the first time when this is on GitHub; what it finds is under the repository's Security tab and is not in this release.
+- On Android a library that cannot be opened still ends the application without a message.
+- The Windows installers were built, not run.
+
 ## 1.7.0 — 2026-12-08
 
 A library can be synchronized with Google Drive and with a WebDAV server, such as Nextcloud, as well as with pCloud; and with several storages at once, each of which then holds all of it.

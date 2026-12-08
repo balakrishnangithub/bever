@@ -42,6 +42,7 @@ export const viewOf = (filter: NoteFilter): View => ({
   notebookId: filter.notebookId,
   stackId: filter.stackId,
   tagIds: [...filter.tagIds],
+  tagMatch: filter.tagMatch,
   includeTrash: filter.includeTrash,
   trashOnly: filter.trashOnly,
   createdFrom: filter.createdFrom,

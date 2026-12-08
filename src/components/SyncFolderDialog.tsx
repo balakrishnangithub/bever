@@ -13,6 +13,7 @@ import {
   TOP,
 } from '../lib/syncFolder';
 import { useBackCloses } from '../lib/useBackCloses';
+import { useModalFocus } from '../lib/useModalFocus';
 import { message, useLibraryStore } from '../store/useLibraryStore';
 import type { StorageStatus, SyncFolderView } from '../types';
 
@@ -49,11 +50,10 @@ export function SyncFolderDialog({ storageId, storage, note, current, onClose, o
   const [typed, setTyped] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const asked = useRef(0);
-  const dialog = useRef<HTMLElement>(null);
-  useBackCloses(true, onClose);
   // Keys go to this dialog, not to what it was opened from: Escape closes
   // it and leaves Settings open.
-  useEffect(() => dialog.current?.focus(), []);
+  const modalFocus = useModalFocus<HTMLElement>();
+  useBackCloses(true, onClose);
 
   const open = useCallback(
     async (path: string) => {
@@ -170,7 +170,7 @@ export function SyncFolderDialog({ storageId, storage, note, current, onClose, o
   return (
     <div className="modal-backdrop" onMouseDown={onClose}>
       <section
-        ref={dialog}
+        ref={modalFocus}
         tabIndex={-1}
         className="modal sync-folder-dialog"
         role="dialog"

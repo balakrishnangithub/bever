@@ -1,8 +1,10 @@
 name: Audit
 
 # Looks, once a week and when asked, for vulnerabilities that have become
-# known in what Bever is built from. It is apart from the checks of a
-# change, which must not begin to fail because of news from elsewhere.
+# known in what Bever is built from, for licences that do not go with
+# Bever's, and for anything that comes from elsewhere than the registries.
+# It is apart from the checks of a change, which must not begin to fail
+# because of news from elsewhere. docs/reviews.md says what each one is.
 on:
   schedule:
     - cron: '17 5 * * 1'
@@ -10,6 +12,9 @@ on:
 
 permissions:
   contents: read
+
+env:
+  OSV_SCANNER: 2.7.1
 
 jobs:
   dependencies:
@@ -20,6 +25,22 @@ jobs:
         with:
           node-version: 22
       - run: npm audit --audit-level=high
+      # That every package is the one its registry signed.
+      - run: npm ci --ignore-scripts
+      - run: npm audit signatures
       - uses: dtolnay/rust-toolchain@stable
-      - run: cargo install cargo-audit --locked
+      - run: cargo install cargo-audit cargo-deny --locked
       - run: cargo audit
+      # Advisories, yanked crates, licences and sources, for the platforms
+      # Bever is built for (deny.toml).
+      - run: cargo deny check
+      # The same lock files against the OSV database (osv-scanner.toml).
+      - name: osv-scanner
+        run: |
+          curl --fail --silent --show-error --location --output osv-scanner \
+            "https://github.com/google/osv-scanner/releases/download/v${OSV_SCANNER}/osv-scanner_linux_amd64"
+          curl --fail --silent --show-error --location --output sums \
+            "https://github.com/google/osv-scanner/releases/download/v${OSV_SCANNER}/osv-scanner_SHA256SUMS"
+          grep ' osv-scanner_linux_amd64$' sums | sed 's/osv-scanner_linux_amd64$/osv-scanner/' | sha256sum --check
+          chmod +x osv-scanner
+          ./osv-scanner scan source --config osv-scanner.toml --lockfile Cargo.lock --lockfile package-lock.json

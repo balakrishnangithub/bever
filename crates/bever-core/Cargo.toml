@@ -5,6 +5,8 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
+# Built into the application; not a package on crates.io.
+publish = false
 
 [dependencies]
 anyhow = "1"
@@ -21,7 +23,7 @@ regex = "1"
 reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "multipart", "rustls-tls"] }
 rusqlite = { version = "0.42", features = ["bundled", "collation", "fallible_uint"] }
 rten = "0.26"
-scraper = "0.24"
+scraper = "0.29"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 sha2 = "0.10"

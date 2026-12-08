@@ -304,7 +304,7 @@ export function Organizer({ kind, onClose }: { kind: OrganizerKind; onClose: () 
       : plural(overview.tags.length, 'tag');
 
   return (
-    <section className="organizer" aria-label={title}>
+    <main className="organizer" aria-label={title}>
       <header className="organizer-header">
         <button className="icon-button" onClick={onClose} aria-label="Back to notes">
           <ArrowLeft />
@@ -386,6 +386,6 @@ export function Organizer({ kind, onClose }: { kind: OrganizerKind; onClose: () 
           onClose={() => setMenu(null)}
         />
       )}
-    </section>
+    </main>
   );
 }

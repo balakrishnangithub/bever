@@ -24,6 +24,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent, t
 import { createPortal } from 'react-dom';
 
 import { useBackCloses } from '../lib/useBackCloses';
+import { useModalFocus } from '../lib/useModalFocus';
 import { canvasPngSoon } from './canvasPng';
 import { leaveField } from '../lib/windowHeight';
 
@@ -135,6 +136,7 @@ function fitted(strokes: InkStroke[], size: { width: number; height: number }, m
  * in the form Evernote reads.
  */
 export function SketchEditor({ bytes, blank, name, onSave, onClose }: Props) {
+  const modalFocus = useModalFocus<HTMLElement>();
   // A sketch begun here is an empty one, as Evernote writes it.
   const [sketch, setSketch] = useState<InkDocument | null>(() =>
     bytes || !blank ? null : newInk(blank.id, blank.at),
@@ -784,7 +786,13 @@ export function SketchEditor({ bytes, blank, name, onSave, onClose }: Props) {
   const selectionBounds = inkBounds(selected);
 
   return createPortal(
-    <div className="annotator sketch" role="dialog" aria-modal="true" aria-label={`Sketch ${name}`}>
+    <div
+      className="annotator sketch"
+      role="dialog"
+      aria-modal="true"
+      aria-label={`Sketch ${name}`}
+      ref={modalFocus}
+    >
       <header className="annotator-bar">
         <div className="annotator-tools" role="toolbar" aria-label="Sketch view and paper">
           <span className="annotator-group sketch-zoom">

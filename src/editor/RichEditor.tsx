@@ -7,6 +7,7 @@ import { dialogs } from '../lib/dialogs';
 import { withLinkTitles } from '../lib/noteLinks';
 import { onWindowShortened } from '../lib/windowHeight';
 import { useBackCloses } from '../lib/useBackCloses';
+import { useModalFocus } from '../lib/useModalFocus';
 import { useLibraryStore } from '../store/useLibraryStore';
 import { emptyFilter, type Note, type NoteSummary, type Resource } from '../types';
 import { EditorToolbar } from './EditorToolbar';
@@ -577,6 +578,7 @@ function InternalLinkDialog({
   onChoose: (note: NoteSummary) => void;
   onClose: () => void;
 }) {
+  const modalFocus = useModalFocus<HTMLElement>();
   const [query, setQuery] = useState('');
   const [matches, setMatches] = useState<NoteSummary[] | null>(null);
 
@@ -600,6 +602,7 @@ function InternalLinkDialog({
   return (
     <div className="modal-backdrop" role="presentation" onMouseDown={onClose}>
       <section
+        ref={modalFocus}
         className="modal link-modal"
         role="dialog"
         aria-modal="true"

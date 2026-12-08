@@ -7,7 +7,18 @@ use std::{
 use rusqlite::{Connection, OptionalExtension};
 use uuid::Uuid;
 
-use crate::error::Result;
+use crate::error::{BeverError, Result};
+
+/// The layout of the database that this version reads and writes, which the
+/// file says of itself (SQLite's `user_version`; a library of before 1.8.0
+/// says 0 and is of this layout).
+///
+/// Tables and columns that are added, which an older version leaves alone,
+/// do not change it. It is raised only when a library written by the new
+/// version would be read wrongly or damaged by an older one: that one then
+/// refuses the library in words instead of opening it. Raising it is a
+/// breaking change and is said in the release notes.
+pub(crate) const LAYOUT: i64 = 1;
 
 const SCHEMA: &str = r#"
 CREATE TABLE IF NOT EXISTS stacks (
@@ -283,6 +294,15 @@ impl Library {
         fs::create_dir_all(&blob_dir)?;
         let connection = Connection::open(db_path)?;
         connection.busy_timeout(std::time::Duration::from_secs(5))?;
+        // Before anything is written: a library of a layout that is not
+        // known is not touched.
+        let written: i64 = connection.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+        if written > LAYOUT {
+            return Err(BeverError::NewerLibrary {
+                written,
+                known: LAYOUT,
+            });
+        }
         connection.execute_batch(
             "PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;",
         )?;
@@ -290,6 +310,9 @@ impl Library {
         // never the schema, so the file stays readable by other programs.
         connection.create_collation(crate::natural::COLLATION, crate::natural::compare)?;
         connection.execute_batch(SCHEMA)?;
+        if written < LAYOUT {
+            connection.pragma_update(None, "user_version", LAYOUT)?;
+        }
         crate::sync::destination::adopt_single(&connection)?;
         prepare_index(&connection)?;
         ensure_default_notebook(&connection)?;
@@ -483,6 +506,58 @@ mod tests {
         assert!(library.create_note(None).is_err());
         assert!(library.snapshot().is_err());
         assert!(!data.exists());
+    }
+
+    #[test]
+    fn a_library_says_its_layout_and_one_of_a_later_layout_is_left_alone() {
+        let directory = tempfile::tempdir().unwrap();
+        let layout = |path: &Path| -> i64 {
+            Connection::open(path.join("bever.db"))
+                .unwrap()
+                .query_row("PRAGMA user_version", [], |row| row.get(0))
+                .unwrap()
+        };
+        // A library of before the layout was written down says 0, and is
+        // this layout: opening it writes that down and keeps what it has.
+        let library = Library::open(directory.path()).unwrap();
+        let note = library.create_note(None).unwrap();
+        drop(library);
+        Connection::open(directory.path().join("bever.db"))
+            .unwrap()
+            .pragma_update(None, "user_version", 0)
+            .unwrap();
+        let library = Library::open(directory.path()).unwrap();
+        assert!(library.get_note(&note.id).is_ok());
+        drop(library);
+        assert_eq!(layout(directory.path()), LAYOUT);
+
+        // One written in a later layout is refused in words, and nothing in
+        // it is changed: not its tables, and not what it says of itself.
+        {
+            let later = Connection::open(directory.path().join("bever.db")).unwrap();
+            later
+                .execute_batch("DROP TABLE settings; CREATE TABLE of_later(one TEXT);")
+                .unwrap();
+            later
+                .pragma_update(None, "user_version", LAYOUT + 1)
+                .unwrap();
+        }
+        let refused = Library::open(directory.path()).err().unwrap();
+        assert!(matches!(
+            refused,
+            BeverError::NewerLibrary { written, known } if written == LAYOUT + 1 && known == LAYOUT
+        ));
+        assert!(refused.to_string().contains("newer version of Bever"));
+        assert_eq!(layout(directory.path()), LAYOUT + 1);
+        let tables: i64 = Connection::open(directory.path().join("bever.db"))
+            .unwrap()
+            .query_row(
+                "SELECT count(*) FROM sqlite_master WHERE name = 'settings'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(tables, 0, "the table it dropped was not made again");
     }
 
     #[test]

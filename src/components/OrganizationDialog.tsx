@@ -2,6 +2,7 @@ import { Copy, FolderInput, Tag, Tags, X } from 'lucide-react';
 import { useState } from 'react';
 
 import { useBackCloses } from '../lib/useBackCloses';
+import { useModalFocus } from '../lib/useModalFocus';
 
 import { message, useLibraryStore } from '../store/useLibraryStore';
 import type { NoteOrganizationAction } from '../types';
@@ -29,6 +30,7 @@ function splitTags(value: string) {
 
 /** Moves, copies, or changes the tags of the notes selected in the list. */
 export function OrganizationDialog({ action, noteIds, onClose, onComplete }: Props) {
+  const modalFocus = useModalFocus<HTMLElement>();
   const overview = useLibraryStore((state) => state.overview);
   const organizeNotes = useLibraryStore((state) => state.organizeNotes);
   const [notebookId, setNotebookId] = useState('');
@@ -100,6 +102,7 @@ export function OrganizationDialog({ action, noteIds, onClose, onComplete }: Pro
   return (
     <div className="modal-backdrop" onMouseDown={onClose}>
       <section
+        ref={modalFocus}
         className="modal organization-dialog"
         role="dialog"
         aria-modal="true"

@@ -14,6 +14,7 @@ import {
 import { useEffect, useState } from 'react';
 
 import { api, isAndroid, isNative } from '../lib/api';
+import { useModalFocus } from '../lib/useModalFocus';
 import { dialogs } from '../lib/dialogs';
 import { describeRetries, describeRun, formatBytes, formatDuration } from '../lib/syncProgress';
 import { message, useLibraryStore } from '../store/useLibraryStore';
@@ -21,6 +22,13 @@ import { useSyncStore } from '../store/useSyncStore';
 import type { PCloudStatus, StorageStatus } from '../types';
 import { SyncFolderDialog } from './SyncFolderDialog';
 import { SyncStorages } from './SyncStorages';
+
+/** Where to read more and where to say what is wrong; opened in the browser. */
+const HELP: [string, string][] = [
+  ['Guide', 'https://github.com/balakrishnangithub/bever#readme'],
+  ['Report a problem', 'https://github.com/balakrishnangithub/bever/issues'],
+  ['Privacy', 'https://balakrishnangithub.github.io/bever/privacy'],
+];
 
 export function SettingsDialog({
   theme,
@@ -31,6 +39,7 @@ export function SettingsDialog({
   onTheme: (theme: string) => void;
   onClose: () => void;
 }) {
+  const modalFocus = useModalFocus<HTMLElement>();
   const {
     status: syncStatus,
     starting: syncStarting,
@@ -190,6 +199,7 @@ export function SettingsDialog({
     <>
       <div className="modal-backdrop" onMouseDown={onClose}>
         <section
+          ref={modalFocus}
           className="modal settings-modal"
           role="dialog"
           aria-modal="true"
@@ -520,6 +530,19 @@ export function SettingsDialog({
                 <option value="dark">Dark</option>
               </select>
             </label>
+            <p className="settings-help">
+              {HELP.map(([label, address]) => (
+                <button
+                  key={address}
+                  className="text-button"
+                  onClick={() =>
+                    void api.openExternalUrl(address).catch(useLibraryStore.getState().showError)
+                  }
+                >
+                  {label}
+                </button>
+              ))}
+            </p>
             {appInfo && (
               <p className="settings-version">
                 Bever {appInfo.version} · free and open source under GPL-3.0-or-later

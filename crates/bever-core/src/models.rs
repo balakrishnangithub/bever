@@ -218,6 +218,17 @@ pub enum NoteSort {
     TitleDesc,
 }
 
+/// Which of the tags a listing is narrowed by a note must have.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub enum TagMatch {
+    /// Every one of them.
+    #[default]
+    All,
+    /// One of them, or more.
+    Any,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct NoteFilter {
@@ -227,6 +238,10 @@ pub struct NoteFilter {
     pub stack_id: Option<String>,
     #[serde(default)]
     pub tag_ids: Vec<String>,
+    /// Whether a note must have all of `tag_ids` or any of them. A caller
+    /// that says nothing means all, as it was before there was a choice.
+    #[serde(default)]
+    pub tag_match: TagMatch,
     #[serde(default)]
     pub include_trash: bool,
     #[serde(default)]
@@ -255,6 +270,7 @@ impl Default for NoteFilter {
             notebook_id: None,
             stack_id: None,
             tag_ids: Vec::new(),
+            tag_match: TagMatch::All,
             include_trash: false,
             trash_only: false,
             created_from: None,

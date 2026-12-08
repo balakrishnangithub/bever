@@ -9,7 +9,7 @@ use crate::{
     db::Library,
     error::{BeverError, Result},
     marks,
-    models::{NoteFilter, NotePage, NoteSort, NoteSummary},
+    models::{NoteFilter, NotePage, NoteSort, NoteSummary, TagMatch},
     natural,
 };
 
@@ -267,7 +267,22 @@ fn scope(compiled: &mut Compiled, filter: &NoteFilter) -> Scope {
 ///
 /// The listing is the one [`search_notes`] gives for the same filter,
 /// also where that was answered by another spelling.
+///
+/// Where a note need have only one of the filter's tags, another tag adds
+/// notes to the listing and takes none away: the tags counted are then
+/// those of the listing as it is without its tags, which are the ones that
+/// can add to it, each with the number of notes it stands for.
 pub(crate) fn listing_tags(library: &Library, filter: &NoteFilter) -> Result<HashMap<String, u64>> {
+    let untagged;
+    let filter = if filter.tag_match == TagMatch::Any && !filter.tag_ids.is_empty() {
+        untagged = NoteFilter {
+            tag_ids: Vec::new(),
+            ..filter.clone()
+        };
+        &untagged
+    } else {
+        filter
+    };
     let terms = tokenize(&filter.query);
     let (tags, any) = tags_of_terms(library, filter, &terms)?;
     if any {
@@ -924,12 +939,23 @@ fn add_filter_predicates(compiled: &mut Compiled, filter: &NoteFilter) {
             [SqlValue::Text(id.clone())],
         );
     }
-    for id in &filter.tag_ids {
+    if filter.tag_match == TagMatch::Any && filter.tag_ids.len() > 1 {
+        let places = vec!["?"; filter.tag_ids.len()].join(", ");
         compiled.push(
-            "EXISTS(SELECT 1 FROM note_tags fnt WHERE fnt.note_id = n.id AND fnt.tag_id = ?)"
-                .into(),
-            [SqlValue::Text(id.clone())],
+            format!(
+                "EXISTS(SELECT 1 FROM note_tags fnt
+                 WHERE fnt.note_id = n.id AND fnt.tag_id IN ({places}))"
+            ),
+            filter.tag_ids.iter().cloned().map(SqlValue::Text),
         );
+    } else {
+        for id in &filter.tag_ids {
+            compiled.push(
+                "EXISTS(SELECT 1 FROM note_tags fnt WHERE fnt.note_id = n.id AND fnt.tag_id = ?)"
+                    .into(),
+                [SqlValue::Text(id.clone())],
+            );
+        }
     }
     for (column, value) in [
         ("n.created_at", filter.created_from),
@@ -2086,6 +2112,104 @@ mod tests {
     }
 
     #[test]
+    fn a_listing_has_the_notes_with_all_of_its_tags_or_with_any_of_them() {
+        let (_directory, library) = library();
+        add_note(
+            &library,
+            "Roadmap",
+            "<p>Budget for spring</p>",
+            &["work", "plan"],
+        );
+        add_note(&library, "Minutes", "<p>Budget agreed</p>", &["work"]);
+        add_note(&library, "Seeds", "<p>Tomatoes</p>", &["garden", "plan"]);
+        add_note(&library, "Untagged", "<p>Budget of nothing</p>", &[]);
+        let binned = add_note(&library, "Old", "<p>Budget of last year</p>", &["work"]);
+        library.set_notes_trashed(&[binned], true).unwrap();
+        let ids = library
+            .snapshot()
+            .unwrap()
+            .tags
+            .into_iter()
+            .map(|tag| (tag.name, tag.id))
+            .collect::<HashMap<_, _>>();
+        let listed = |tags: &[&str], tag_match: TagMatch, query: &str, include_trash: bool| {
+            let page = library
+                .list_notes(&NoteFilter {
+                    query: query.into(),
+                    tag_ids: tags.iter().map(|name| ids[*name].clone()).collect(),
+                    tag_match,
+                    include_trash,
+                    sort: NoteSort::TitleAsc,
+                    ..NoteFilter::default()
+                })
+                .unwrap();
+            let titles = page
+                .notes
+                .into_iter()
+                .map(|note| note.title)
+                .collect::<Vec<_>>();
+            assert_eq!(page.total as usize, titles.len());
+            titles
+        };
+        let (all, any) = (TagMatch::All, TagMatch::Any);
+
+        // One tag is the same listing either way, and so is none.
+        for tag_match in [all, any] {
+            assert_eq!(
+                listed(&["plan"], tag_match, "", false),
+                ["Roadmap", "Seeds"]
+            );
+            assert_eq!(
+                listed(&[], tag_match, "", false),
+                ["Minutes", "Roadmap", "Seeds", "Untagged"]
+            );
+        }
+        // Two tags: the notes that have both, or the notes that have either,
+        // each of them once.
+        assert_eq!(listed(&["work", "plan"], all, "", false), ["Roadmap"]);
+        assert_eq!(
+            listed(&["work", "plan"], any, "", false),
+            ["Minutes", "Roadmap", "Seeds"]
+        );
+        assert!(listed(&["work", "garden"], all, "", false).is_empty());
+        assert_eq!(
+            listed(&["work", "garden"], any, "", false),
+            ["Minutes", "Roadmap", "Seeds"]
+        );
+        // What else narrows the listing narrows it all the same.
+        assert_eq!(
+            listed(&["garden", "plan"], any, "budget", false),
+            ["Roadmap"]
+        );
+        assert_eq!(
+            listed(&["work", "garden"], any, "budget", true),
+            ["Minutes", "Old", "Roadmap"]
+        );
+        // "any:" in the search box is about its words, and is apart from
+        // what is asked of the tags: either word, with both tags or with
+        // either tag.
+        assert!(listed(&["work", "plan"], all, "any: tomatoes agreed", false).is_empty());
+        assert_eq!(
+            listed(&["work", "plan"], all, "any: tomatoes spring", false),
+            ["Roadmap"]
+        );
+        assert_eq!(
+            listed(&["work", "plan"], any, "any: tomatoes agreed", false),
+            ["Minutes", "Seeds"]
+        );
+        // A caller of before there was a choice asks for all of them.
+        let filter: NoteFilter =
+            serde_json::from_str(r#"{"notebookId":null,"stackId":null,"tagIds":["a","b"]}"#)
+                .unwrap();
+        assert_eq!(filter.tag_match, TagMatch::All);
+        let filter: NoteFilter = serde_json::from_str(
+            r#"{"notebookId":null,"stackId":null,"tagIds":["a","b"],"tagMatch":"any"}"#,
+        )
+        .unwrap();
+        assert_eq!(filter.tag_match, TagMatch::Any);
+    }
+
+    #[test]
     fn the_tags_of_a_listing_are_counted_over_all_of_it() {
         let (_directory, library) = library();
         add_note(
@@ -2143,6 +2267,25 @@ mod tests {
                 ..NoteFilter::default()
             }),
             [("garden", 1), ("plan", 2), ("work", 1)]
+        );
+        // Where any of the chosen tags will do, another tag adds notes:
+        // what is counted is the listing without its tags.
+        assert_eq!(
+            counted(NoteFilter {
+                tag_ids: vec![ids["plan"].clone()],
+                tag_match: TagMatch::Any,
+                ..NoteFilter::default()
+            }),
+            [("garden", 1), ("plan", 2), ("work", 2)]
+        );
+        assert_eq!(
+            counted(NoteFilter {
+                query: "budget".into(),
+                tag_ids: vec![ids["garden"].clone(), ids["plan"].clone()],
+                tag_match: TagMatch::Any,
+                ..NoteFilter::default()
+            }),
+            [("plan", 1), ("work", 2)]
         );
         // A search narrows it as it narrows the list.
         assert_eq!(
