@@ -14,15 +14,20 @@ import {
 } from '../lib/syncFolder';
 import { useBackCloses } from '../lib/useBackCloses';
 import { message, useLibraryStore } from '../store/useLibraryStore';
-import type { PCloudStatus, SyncFolderView } from '../types';
+import type { StorageStatus, SyncFolderView } from '../types';
 
 interface Props {
+  /** Which of the library's storages the folder is in. */
+  storageId: string;
   /** What the storage is called: "pCloud". */
   storage: string;
-  /** The folder this library is kept in now, if one was chosen. */
+  /** What is to be known of this storage's folders before one is chosen. */
+  note?: string;
+  /** The folder this library is kept in there now, if one was chosen. */
   current: string | null;
   onClose: () => void;
-  onChosen: (status: PCloudStatus) => void;
+  /** Called with the library's storages as they are once the folder is settled. */
+  onChosen: (storages: StorageStatus[]) => void;
 }
 
 type Mode = 'new' | 'existing';
@@ -33,7 +38,7 @@ type Mode = 'new' | 'existing';
  * device then joins. One account can hold several libraries this way,
  * each in a folder of its own.
  */
-export function SyncFolderDialog({ storage, current, onClose, onChosen }: Props) {
+export function SyncFolderDialog({ storageId, storage, note, current, onClose, onChosen }: Props) {
   const notes = useLibraryStore((state) => state.overview.counts.all + state.overview.counts.trash);
   const [mode, setMode] = useState<Mode>(current ? 'existing' : 'new');
   const [view, setView] = useState<SyncFolderView | null>(null);
@@ -50,19 +55,22 @@ export function SyncFolderDialog({ storage, current, onClose, onChosen }: Props)
   // it and leaves Settings open.
   useEffect(() => dialog.current?.focus(), []);
 
-  const open = useCallback(async (path: string) => {
-    const mine = ++asked.current;
-    setLoading(true);
-    setError(null);
-    try {
-      const found = await api.lookAtSyncFolder(path);
-      if (mine === asked.current) setView(found);
-    } catch (failure) {
-      if (mine === asked.current) setError(message(failure));
-    } finally {
-      if (mine === asked.current) setLoading(false);
-    }
-  }, []);
+  const open = useCallback(
+    async (path: string) => {
+      const mine = ++asked.current;
+      setLoading(true);
+      setError(null);
+      try {
+        const found = await api.lookAtSyncFolder(storageId, path);
+        if (mine === asked.current) setView(found);
+      } catch (failure) {
+        if (mine === asked.current) setError(message(failure));
+      } finally {
+        if (mine === asked.current) setLoading(false);
+      }
+    },
+    [storageId],
+  );
 
   // A library is looked for first where this one is kept, or where one is
   // kept unless another folder was chosen: the device that is set up is most
@@ -70,7 +78,7 @@ export function SyncFolderDialog({ storage, current, onClose, onChosen }: Props)
   useEffect(() => {
     const mine = ++asked.current;
     void api
-      .lookAtSyncFolder(current ?? DEFAULT_FOLDER)
+      .lookAtSyncFolder(storageId, current ?? DEFAULT_FOLDER)
       .catch(() => null)
       .then((found) => {
         if (mine !== asked.current) return;
@@ -82,7 +90,7 @@ export function SyncFolderDialog({ storage, current, onClose, onChosen }: Props)
           void open(TOP);
         }
       });
-  }, [current, open]);
+  }, [current, open, storageId]);
 
   const name = typed ?? freeFolderName(view?.folders ?? []);
   const busy = loading || saving;
@@ -99,7 +107,7 @@ export function SyncFolderDialog({ storage, current, onClose, onChosen }: Props)
     setSaving(true);
     setError(null);
     try {
-      onChosen(await api.chooseSyncFolder(path, existing));
+      onChosen(await api.chooseSyncFolder(storageId, path, existing));
     } catch (failure) {
       setError(message(failure));
     } finally {
@@ -213,6 +221,7 @@ export function SyncFolderDialog({ storage, current, onClose, onChosen }: Props)
             </span>
           </label>
         </div>
+        {note && <p className="sync-folder-note">{note}</p>}
 
         <nav className="sync-folder-trail" aria-label="Folder">
           <button type="button" disabled={busy || view?.path === TOP} onClick={() => void open(TOP)}>

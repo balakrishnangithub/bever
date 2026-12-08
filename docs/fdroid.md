@@ -6,7 +6,7 @@ This is where Bever stands against what F-Droid asks of an application, written 
 
 - **Licence.** The source is GPL-3.0-or-later. The bundled text-recognition models are data under CC BY-SA 4.0, with their origin given in `crates/bever-core/models/README.md`.
 - **No tracking, advertising, or proprietary libraries.** There is no analytics, crash reporting, or advertising, and no Google Play Services or Firebase. The application does not update itself and does not download code.
-- **Network use is the user's choice.** The only requests are to pCloud, after the user has connected an account, and to websites whose images the user asks to see in a note.
+- **Network use is the user's choice.** The only requests are to the storage the user has added for synchronization (pCloud, Google Drive, or a WebDAV server of the user's own choosing), and to websites whose images the user asks to see in a note.
 - **Application ID.** `io.github.balakrishnangithub.bever`, which belongs to the repository's owner.
 - **Versions.** Each release is tagged `v<version>`. The version code is derived from the version (`1.0.0` is `1000000`) and grows with it.
 - **Listing.** Title, descriptions, icon, screenshots, and a changelog for each version code are in `fastlane/metadata/android/en-US`, where F-Droid reads them.
@@ -14,7 +14,7 @@ This is where Bever stands against what F-Droid asks of an application, written 
 
 ## What F-Droid will mark
 
-- **NonFreeNet.** Synchronization uses pCloud, a proprietary service. It is optional and off until the user connects an account, but it is the only service offered, so the listing carries this anti-feature until a free one (WebDAV, for instance) is added.
+- **NonFreeNet, perhaps.** Synchronization is optional and off until the user adds a storage. Since 1.7.0 it works with any WebDAV server, among them free software such as Nextcloud, so the application no longer depends on a proprietary service. pCloud and Google Drive, which are such services, are offered beside it. Google Drive is reached without any library of Google's: the sign-in is made in the browser, and the answer comes back by a link. Whether that alone calls for the anti-feature is for F-Droid's reviewers to say; the metadata below names it, so that nothing is claimed that they have not judged.
 
 ## What is still open
 
@@ -40,15 +40,15 @@ Changelog: https://github.com/balakrishnangithub/bever/blob/main/CHANGELOG.md
 AutoName: Bever
 AntiFeatures:
   NonFreeNet:
-    en-US: Synchronization, which is optional, uses pCloud.
+    en-US: Synchronization, which is optional, can use pCloud or Google Drive. It works with any WebDAV server too.
 
 RepoType: git
 Repo: https://github.com/balakrishnangithub/bever.git
 
 Builds:
-  - versionName: 1.6.1
-    versionCode: 1006001
-    commit: v1.6.1
+  - versionName: 1.7.0
+    versionCode: 1007000
+    commit: v1.7.0
     sudo:
       - apt-get update
       - apt-get install -y nodejs npm build-essential
@@ -68,6 +68,6 @@ Builds:
 
 AutoUpdateMode: Version
 UpdateCheckMode: Tags
-CurrentVersion: 1.6.1
-CurrentVersionCode: 1006001
+CurrentVersion: 1.7.0
+CurrentVersionCode: 1007000
 ```

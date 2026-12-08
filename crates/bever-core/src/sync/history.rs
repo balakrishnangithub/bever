@@ -46,6 +46,8 @@ pub enum RunOutcome {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct SyncRun {
+    /// Which of the library's storages the run was with.
+    pub destination: String,
     pub started_at: i64,
     /// When the run was last seen at work.
     pub active_at: i64,
@@ -87,9 +89,10 @@ pub(crate) struct Recorder<'a> {
 }
 
 impl<'a> Recorder<'a> {
-    pub(crate) fn begin(library: &'a Library) -> Self {
+    pub(crate) fn begin(library: &'a Library, destination: &str) -> Self {
         let now = Utc::now().timestamp_millis();
         let run = SyncRun {
+            destination: destination.to_owned(),
             started_at: now,
             active_at: now,
             ..SyncRun::default()

@@ -2,6 +2,7 @@
 use serde_json::json;
 
 use super::{
+    destination::FIRST,
     folder::{choose, look, Choice},
     remote::memory::MemoryRemote,
     sync_with_remote, Cancel, RemoteStore, RunOutcome, SyncOptions,
@@ -1057,7 +1058,7 @@ fn a_notebook_list_uploaded_meanwhile_by_another_device_is_merged_not_replaced()
     second.sync(&remote);
 
     // The first device begins a run and reads the notebook list…
-    let layout = super::Layout::new(super::DEFAULT_REMOTE_ROOT).unwrap();
+    let layout = super::Layout::new(FIRST, super::DEFAULT_REMOTE_ROOT).unwrap();
     let mut ignore = |_| {};
     let cancel = Cancel::new();
     let mut progress = super::Progress {
@@ -1065,7 +1066,7 @@ fn a_notebook_list_uploaded_meanwhile_by_another_device_is_merged_not_replaced()
         remote: &remote,
         started: std::time::Instant::now(),
         cancel: &cancel,
-        record: super::history::Recorder::begin(&first.library),
+        record: super::history::Recorder::begin(&first.library, FIRST),
     };
     first.library.ensure_notebook("Mine", None).unwrap();
     let listed = super::RemoteStore::list(&remote, &layout.root)
@@ -1302,7 +1303,7 @@ fn every_run_leaves_a_record_of_when_and_how_it_ended() {
 
     // One that never got to say how it ended stays as it was last seen:
     // the application was closed, or the device went off, under it.
-    drop(super::history::Recorder::begin(&first.library));
+    drop(super::history::Recorder::begin(&first.library, FIRST));
     let runs = first.library.sync_runs().unwrap();
     assert_eq!(runs[0].outcome, RunOutcome::Running);
     assert_eq!(runs[0].ended_at, None);
@@ -1382,7 +1383,11 @@ fn a_pin_and_a_thumbnail_choice_reach_the_other_device_without_moving_the_date()
 /// Synchronizes with the folder that was chosen for the device's library.
 fn sync_chosen(device: &Device, remote: &MemoryRemote) -> crate::error::Result<SyncReport> {
     let options = SyncOptions {
-        remote_root: device.library.sync_folder().unwrap().expect("a folder"),
+        remote_root: device
+            .library
+            .sync_folder(FIRST)
+            .unwrap()
+            .expect("a folder"),
         ..SyncOptions::default()
     };
     sync_with_remote(&device.library, remote, &options, |_| {})
@@ -1395,47 +1400,54 @@ fn two_libraries_in_one_account_each_keep_to_a_folder_of_their_own() {
     his.add("His note", "Body", &["his"]);
     hers.add("Her note", "Body", &["hers"]);
     // Until a folder is chosen there is none.
-    assert_eq!(his.library.sync_folder().unwrap(), None);
+    assert_eq!(his.library.sync_folder(FIRST).unwrap(), None);
 
-    choose(&his.library, &remote, "/Bever", Choice::New).unwrap();
+    choose(&his.library, &remote, FIRST, "/Bever", Choice::New).unwrap();
     assert_eq!(
-        his.library.sync_folder().unwrap().as_deref(),
+        his.library.sync_folder(FIRST).unwrap().as_deref(),
         Some("/Bever")
     );
     // The folder is taken from then on, before anything is synchronized:
     // a second library cannot be started in it,
-    let taken = choose(&hers.library, &remote, "/Bever", Choice::New).unwrap_err();
+    let taken = choose(&hers.library, &remote, FIRST, "/Bever", Choice::New).unwrap_err();
     assert!(
         taken.to_string().contains("already holds a library"),
         "{taken}"
     );
-    assert_eq!(hers.library.sync_folder().unwrap(), None);
+    assert_eq!(hers.library.sync_folder(FIRST).unwrap(), None);
     // nor in a folder that has other things in it,
     remote.ensure_folder("/Photos").unwrap();
     remote
         .upload("/Photos/beach.jpg", b"jpeg".to_vec())
         .unwrap();
-    let used = choose(&hers.library, &remote, "/Photos", Choice::New).unwrap_err();
+    let used = choose(&hers.library, &remote, FIRST, "/Photos", Choice::New).unwrap_err();
     assert!(used.to_string().contains("other things in it"), "{used}");
     // and a folder that holds no library cannot be joined.
-    let none = choose(&hers.library, &remote, "/Photos", Choice::Existing).unwrap_err();
+    let none = choose(&hers.library, &remote, FIRST, "/Photos", Choice::Existing).unwrap_err();
     assert!(
         none.to_string().contains("does not hold a library"),
         "{none}"
     );
-    assert!(choose(&hers.library, &remote, "/Nowhere", Choice::Existing).is_err());
+    assert!(choose(&hers.library, &remote, FIRST, "/Nowhere", Choice::Existing).is_err());
     for invalid in [
         "", "/", "Bever", "/Bever/", "/a/../b", "/a//b", "/a/ b", "/a\\b",
     ] {
         assert!(
-            choose(&hers.library, &remote, invalid, Choice::New).is_err(),
+            choose(&hers.library, &remote, FIRST, invalid, Choice::New).is_err(),
             "{invalid:?}"
         );
     }
     // An empty folder that is there already will do.
     remote.ensure_folder("/Family").unwrap();
     remote.ensure_folder("/Family/Her notes").unwrap();
-    choose(&hers.library, &remote, "/Family/Her notes", Choice::New).unwrap();
+    choose(
+        &hers.library,
+        &remote,
+        FIRST,
+        "/Family/Her notes",
+        Choice::New,
+    )
+    .unwrap();
 
     sync_chosen(&his, &remote).unwrap();
     sync_chosen(&hers, &remote).unwrap();
@@ -1453,23 +1465,34 @@ fn two_libraries_in_one_account_each_keep_to_a_folder_of_their_own() {
     assert_eq!((notes_in("/Bever"), notes_in("/Family/Her notes")), (1, 1));
 
     // Another device of his joins his library and gets his notes alone.
-    let there = look(&his_phone.library, &remote, "/Bever").unwrap();
+    let there = look(&his_phone.library, &remote, FIRST, "/Bever").unwrap();
     assert!(there.holds_library && !there.ours && there.folders.is_empty());
-    choose(&his_phone.library, &remote, "/Bever", Choice::Existing).unwrap();
+    choose(
+        &his_phone.library,
+        &remote,
+        FIRST,
+        "/Bever",
+        Choice::Existing,
+    )
+    .unwrap();
     assert_eq!(sync_chosen(&his_phone, &remote).unwrap().pulled, 1);
     assert_eq!(his_phone.titles(), ["His note"]);
     assert_eq!(notes_in("/Family/Her notes"), 1);
-    assert!(look(&his_phone.library, &remote, "/Bever").unwrap().ours);
-    assert!(!look(&hers.library, &remote, "/Bever").unwrap().ours);
+    assert!(
+        look(&his_phone.library, &remote, FIRST, "/Bever")
+            .unwrap()
+            .ours
+    );
+    assert!(!look(&hers.library, &remote, FIRST, "/Bever").unwrap().ours);
 
     // What is at the top, for choosing: folders in the order names are read
     // in, and nothing is said to hold a library that does not.
-    let top = look(&hers.library, &remote, "/").unwrap();
+    let top = look(&hers.library, &remote, FIRST, "/").unwrap();
     assert_eq!(top.folders, ["Bever", "Family", "Photos"]);
     assert!(!top.holds_library && !top.empty);
-    let family = look(&hers.library, &remote, "/Family").unwrap();
+    let family = look(&hers.library, &remote, FIRST, "/Family").unwrap();
     assert_eq!(family.folders, ["Her notes"]);
-    assert!(look(&hers.library, &remote, "/Nowhere").is_err());
+    assert!(look(&hers.library, &remote, FIRST, "/Nowhere").is_err());
 }
 
 #[test]
@@ -1486,20 +1509,23 @@ fn a_library_synchronized_before_folders_were_chosen_goes_on_where_it_was() {
     for device in [&first, &second, &third] {
         let connection = device.library.connection.lock();
         connection
-            .execute("DELETE FROM settings WHERE key = 'sync_library'", [])
+            .execute(
+                "UPDATE sync_destinations SET library_json = NULL, folder = '/Bever'",
+                [],
+            )
             .unwrap();
     }
     assert_eq!(
-        first.library.sync_folder().unwrap().as_deref(),
+        first.library.sync_folder(FIRST).unwrap().as_deref(),
         Some("/Bever")
     );
-    let there = look(&first.library, &remote, "/Bever").unwrap();
+    let there = look(&first.library, &remote, FIRST, "/Bever").unwrap();
     assert!(
         there.holds_library && there.ours,
         "it knows its folder for its own"
     );
     assert!(
-        !look(&Device::new().library, &remote, "/Bever")
+        !look(&Device::new().library, &remote, FIRST, "/Bever")
             .unwrap()
             .ours
     );
@@ -1516,8 +1542,8 @@ fn a_library_synchronized_before_folders_were_chosen_goes_on_where_it_was() {
     assert_eq!(sync_chosen(&second, &remote).unwrap().pulled, 0);
     assert_eq!(remote.requests() - before, 3, "the name is read once");
     // A device that is told its folder by hand keeps what it knows of it.
-    assert!(look(&third.library, &remote, "/Bever").unwrap().ours);
-    choose(&third.library, &remote, "/Bever", Choice::Existing).unwrap();
+    assert!(look(&third.library, &remote, FIRST, "/Bever").unwrap().ours);
+    choose(&third.library, &remote, FIRST, "/Bever", Choice::Existing).unwrap();
     remote.take_downloads();
     let before = remote.requests();
     let report = sync_chosen(&third, &remote).unwrap();
@@ -1530,7 +1556,11 @@ fn a_library_synchronized_before_folders_were_chosen_goes_on_where_it_was() {
         assert_eq!(remote.requests() - before, 2);
     }
     assert!(remote.take_uploads().is_empty());
-    assert!(look(&second.library, &remote, "/Bever").unwrap().ours);
+    assert!(
+        look(&second.library, &remote, FIRST, "/Bever")
+            .unwrap()
+            .ours
+    );
 }
 
 #[test]
@@ -1538,9 +1568,9 @@ fn a_folder_that_was_moved_is_missed_and_found_again_without_a_transfer() {
     let remote = MemoryRemote::new();
     let (first, second) = (Device::new(), Device::new());
     let id = first.add("Moved along", "Body", &[]);
-    choose(&first.library, &remote, "/Bever", Choice::New).unwrap();
+    choose(&first.library, &remote, FIRST, "/Bever", Choice::New).unwrap();
     sync_chosen(&first, &remote).unwrap();
-    choose(&second.library, &remote, "/Bever", Choice::Existing).unwrap();
+    choose(&second.library, &remote, FIRST, "/Bever", Choice::Existing).unwrap();
     sync_chosen(&second, &remote).unwrap();
     sync_chosen(&first, &remote).unwrap();
 
@@ -1556,8 +1586,19 @@ fn a_folder_that_was_moved_is_missed_and_found_again_without_a_transfer() {
     assert!(remote.list("/Bever").unwrap().is_none());
     assert_eq!(first.titles(), ["Moved along"]);
 
-    assert!(look(&first.library, &remote, "/Notes/Ours").unwrap().ours);
-    choose(&first.library, &remote, "/Notes/Ours", Choice::Existing).unwrap();
+    assert!(
+        look(&first.library, &remote, FIRST, "/Notes/Ours")
+            .unwrap()
+            .ours
+    );
+    choose(
+        &first.library,
+        &remote,
+        FIRST,
+        "/Notes/Ours",
+        Choice::Existing,
+    )
+    .unwrap();
     remote.take_downloads();
     remote.take_uploads();
     let before = remote.requests();
@@ -1571,7 +1612,14 @@ fn a_folder_that_was_moved_is_missed_and_found_again_without_a_transfer() {
     assert!(remote.take_downloads().is_empty() && remote.take_uploads().is_empty());
 
     // And an edit made meanwhile on the other device arrives as ever.
-    choose(&second.library, &remote, "/Notes/Ours", Choice::Existing).unwrap();
+    choose(
+        &second.library,
+        &remote,
+        FIRST,
+        "/Notes/Ours",
+        Choice::Existing,
+    )
+    .unwrap();
     second.edit(&id, "Moved along", "Edited", &[]);
     assert_eq!(sync_chosen(&second, &remote).unwrap().pushed, 1);
     assert_eq!(sync_chosen(&first, &remote).unwrap().pulled, 1);
@@ -1584,12 +1632,12 @@ fn another_library_in_the_folder_is_not_taken_for_this_one() {
     let (his, hers) = (Device::new(), Device::new());
     his.add("His note", "Body", &[]);
     hers.add("Her note", "Body", &[]);
-    choose(&his.library, &remote, "/Bever", Choice::New).unwrap();
+    choose(&his.library, &remote, FIRST, "/Bever", Choice::New).unwrap();
     sync_chosen(&his, &remote).unwrap();
 
     // His folder is removed, and she starts her library under its name.
     remote.remove_folder("/Bever");
-    choose(&hers.library, &remote, "/Bever", Choice::New).unwrap();
+    choose(&hers.library, &remote, FIRST, "/Bever", Choice::New).unwrap();
     sync_chosen(&hers, &remote).unwrap();
     let hers_there = remote.paths();
 
@@ -1608,8 +1656,8 @@ fn another_library_in_the_folder_is_not_taken_for_this_one() {
     assert!(sync_chosen(&hers, &remote).is_err());
 
     // Each chooses anew. She says the folder is hers; he starts his own.
-    choose(&hers.library, &remote, "/Bever", Choice::Existing).unwrap();
-    choose(&his.library, &remote, "/Bever of his", Choice::New).unwrap();
+    choose(&hers.library, &remote, FIRST, "/Bever", Choice::Existing).unwrap();
+    choose(&his.library, &remote, FIRST, "/Bever of his", Choice::New).unwrap();
     sync_chosen(&hers, &remote).unwrap();
     let report = sync_chosen(&his, &remote).unwrap();
     assert_eq!((report.pushed, report.pulled), (1, 0), "all he has is sent");
@@ -1623,14 +1671,14 @@ fn joining_another_library_adds_each_to_the_other_and_loses_nothing() {
     let (first, second) = (Device::new(), Device::new());
     let both = first.add("Shared", "As it was", &[]);
     let gone = first.add("Deleted there", "Body", &[]);
-    choose(&first.library, &remote, "/One", Choice::New).unwrap();
+    choose(&first.library, &remote, FIRST, "/One", Choice::New).unwrap();
     sync_chosen(&first, &remote).unwrap();
-    choose(&second.library, &remote, "/One", Choice::Existing).unwrap();
+    choose(&second.library, &remote, FIRST, "/One", Choice::Existing).unwrap();
     sync_chosen(&second, &remote).unwrap();
 
     // The second device goes its own way, in a library of its own, where
     // it changes one note, deletes another, and writes a third.
-    choose(&second.library, &remote, "/Two", Choice::New).unwrap();
+    choose(&second.library, &remote, FIRST, "/Two", Choice::New).unwrap();
     assert_eq!(sync_chosen(&second, &remote).unwrap().pushed, 2);
     second.edit(&both, "Shared", "As it became", &[]);
     second.library.delete_note_permanently(&gone).unwrap();
@@ -1648,7 +1696,7 @@ fn joining_another_library_adds_each_to_the_other_and_loses_nothing() {
     // The first joins that library. Neither is known to be the later, so
     // what both have differently is kept twice, and what was deleted there
     // and is still here stays.
-    choose(&first.library, &remote, "/Two", Choice::Existing).unwrap();
+    choose(&first.library, &remote, FIRST, "/Two", Choice::Existing).unwrap();
     let report = sync_chosen(&first, &remote).unwrap();
     assert_eq!(report.conflicts, 1);
     assert_eq!(
@@ -1673,4 +1721,359 @@ fn joining_another_library_adds_each_to_the_other_and_loses_nothing() {
         let report = sync_chosen(device, &remote).unwrap();
         assert_eq!((report.pushed, report.pulled, report.conflicts), (0, 0, 0));
     }
+}
+
+// --- A library kept in several storages --------------------------------------
+
+/// The name of a second storage of a library.
+const SECOND: &str = "second";
+
+/// Synchronizes a device's library with one of its storages.
+fn sync_at(device: &Device, destination: &str, remote: &MemoryRemote) -> SyncReport {
+    let options = SyncOptions {
+        destination: destination.to_owned(),
+        ..SyncOptions::default()
+    };
+    sync_with_remote(&device.library, remote, &options, |_| {}).unwrap()
+}
+
+/// Synchronizes with both storages, one after the other, as the application
+/// does.
+fn sync_both(
+    device: &Device,
+    one: &MemoryRemote,
+    other: &MemoryRemote,
+) -> (SyncReport, SyncReport) {
+    (sync_at(device, FIRST, one), sync_at(device, SECOND, other))
+}
+
+/// Lets devices that use both storages come to rest. Each device has its
+/// part in the list of notebooks, and gives it to the others in turn.
+fn settle(devices: &[&Device], one: &MemoryRemote, other: &MemoryRemote) {
+    for _ in 0..2 {
+        for device in devices {
+            sync_both(device, one, other);
+        }
+    }
+}
+
+/// What a run with nothing to do costs: the two listings.
+fn assert_idle(device: &Device, destination: &str, remote: &MemoryRemote) {
+    remote.take_uploads();
+    remote.take_downloads();
+    let before = remote.requests();
+    let report = sync_at(device, destination, remote);
+    let (asked, up, down) = (
+        remote.requests() - before,
+        remote.take_uploads(),
+        remote.take_downloads(),
+    );
+    assert_eq!(
+        (report.pushed, report.pulled, asked, up.len(), down.len()),
+        (0, 0, 2, 0, 0),
+        "at {destination}: sent {up:?}, fetched {down:?}"
+    );
+}
+
+fn assert_idle_at_both(device: &Device, one: &MemoryRemote, other: &MemoryRemote) {
+    assert_idle(device, FIRST, one);
+    assert_idle(device, SECOND, other);
+}
+
+/// Deletions of notes that a device has yet to tell a storage of.
+fn deletions_waiting(device: &Device) -> i64 {
+    device
+        .library
+        .connection
+        .lock()
+        .query_row(
+            "SELECT count(*) FROM sync_tombstones WHERE kind = 'note'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap()
+}
+
+#[test]
+fn a_library_of_before_is_taken_over_as_it_was() {
+    let remote = MemoryRemote::new();
+    let directory = tempfile::tempdir().unwrap();
+    let open = || Device {
+        _directory: tempfile::tempdir().unwrap(),
+        library: Library::open_at(directory.path().join("db"), directory.path().join("blobs"))
+            .unwrap(),
+    };
+    let other = Device::new();
+    let (settled, edited) = {
+        let device = open();
+        let settled = device.add("Settled", "Body", &[]);
+        let edited = device.add("Edited", "Body", &[]);
+        device.sync(&remote);
+        other.sync(&remote);
+        device.sync(&remote);
+        device.edit(&edited, "Edited", "Changed since", &[]);
+        // As 1.6.1 kept it: one storage, known of in `sync_items` and in
+        // settings, and a mark on each note that was changed.
+        let connection = device.library.connection.lock();
+        connection
+            .execute_batch(
+                "INSERT INTO sync_items(kind, id, remote_revision, synced_hash, synced_at, remote_version)
+                     SELECT kind, id, remote_revision, synced_hash, synced_at, remote_version FROM sync_state;
+                 UPDATE notes SET dirty = (SELECT s.local_revision != notes.revision FROM sync_state s WHERE s.id = notes.id);
+                 INSERT INTO settings(key, value) SELECT 'sync_library', library_json FROM sync_destinations;
+                 INSERT INTO settings(key, value) SELECT 'sync_metadata_seen', metadata_seen FROM sync_destinations;
+                 INSERT INTO settings(key, value) SELECT 'last_sync_at', CAST(last_sync_at AS TEXT) FROM sync_destinations;
+                 DELETE FROM sync_state;
+                 DELETE FROM sync_destinations;",
+            )
+            .unwrap();
+        (settled, edited)
+    };
+
+    let device = open();
+    let storages = device.library.sync_destinations().unwrap();
+    assert_eq!(storages.len(), 1);
+    assert_eq!(
+        (storages[0].id.as_str(), storages[0].folder.as_deref()),
+        (FIRST, Some("/Bever"))
+    );
+    assert!(storages[0].last_sync_at.is_some());
+    // The one note that was changed goes, and nothing else is asked for.
+    remote.take_uploads();
+    let before = remote.requests();
+    let report = device.sync(&remote);
+    assert_eq!((report.pushed, report.pulled), (1, 0));
+    assert_eq!(remote.requests() - before, 3);
+    assert_eq!(note_uploads(&remote).len(), 1);
+    assert_idle(&device, FIRST, &remote);
+    assert_eq!(other.sync(&remote).pulled, 1);
+    assert_eq!(other.note(&edited).content_html, "<p>Changed since</p>");
+    assert_eq!(other.note(&settled).content_html, "<p>Body</p>");
+    // Opened again, nothing is taken over twice.
+    drop(device);
+    assert_eq!(open().library.sync_destinations().unwrap().len(), 1);
+}
+
+#[test]
+fn a_library_in_two_storages_is_whole_in_each() {
+    let (one, other) = (MemoryRemote::new(), MemoryRemote::new());
+    let (first, second) = (Device::new(), Device::new());
+    let plan = first.add("Plan", "Ship it", &["urgent"]);
+    first
+        .library
+        .add_resource(&plan, &mut &b"attached"[..], "budget.xlsx", None)
+        .unwrap();
+    first.add("Memo", "Remember", &[]);
+
+    let (to_one, to_other) = sync_both(&first, &one, &other);
+    assert_eq!((to_one.pushed, to_one.blobs_uploaded), (2, 1));
+    assert_eq!((to_other.pushed, to_other.blobs_uploaded), (2, 1));
+    // Each has it as it is here: neither run made work for the other.
+    assert_idle_at_both(&first, &one, &other);
+
+    // A device that uses both has the library from the first, and finds in
+    // the second what it has: no attachment is fetched again, and nothing
+    // is taken for a note of its own that differs.
+    let (from_one, from_other) = sync_both(&second, &one, &other);
+    assert_eq!((from_one.pulled, from_one.blobs_downloaded), (2, 1));
+    assert_eq!((from_other.blobs_downloaded, from_other.conflicts), (0, 0));
+    assert_eq!(second.titles(), ["Memo", "Plan"]);
+    assert_eq!(essence(&second.note(&plan)), essence(&first.note(&plan)));
+    settle(&[&first, &second], &one, &other);
+    assert_idle_at_both(&first, &one, &other);
+    assert_idle_at_both(&second, &one, &other);
+
+    // An edit goes to each once, and comes from each without the other
+    // being given it back.
+    second.edit(&plan, "Plan", "Shipped", &["urgent"]);
+    let (to_one, to_other) = sync_both(&second, &one, &other);
+    assert_eq!((to_one.pushed, to_other.pushed), (1, 1));
+    assert_idle_at_both(&second, &one, &other);
+    let (from_one, from_other) = sync_both(&first, &one, &other);
+    assert_eq!((from_one.pulled, from_one.pushed), (1, 0));
+    assert_eq!((from_other.pushed, from_other.conflicts), (0, 0));
+    assert_eq!(first.note(&plan).content_html, "<p>Shipped</p>");
+    assert_eq!(first.titles(), ["Memo", "Plan"], "no conflict copy");
+    assert_idle_at_both(&first, &one, &other);
+}
+
+#[test]
+fn what_one_storage_brings_is_given_to_the_other() {
+    let (one, other) = (MemoryRemote::new(), MemoryRemote::new());
+    // One device uses both storages; of the others, each uses one.
+    let (both, only_one, only_other) = (Device::new(), Device::new(), Device::new());
+    let id = only_one.add("From afar", "Body", &[]);
+    only_one.sync(&one);
+    choose(&both.library, &one, FIRST, "/Bever", Choice::Existing).unwrap();
+    choose(&both.library, &other, SECOND, "/Bever", Choice::New).unwrap();
+
+    let (from_one, to_other) = sync_both(&both, &one, &other);
+    assert_eq!((from_one.pulled, to_other.pushed), (1, 1));
+    assert_eq!(only_other.sync(&other).pulled, 1);
+    assert_eq!(essence(&only_other.note(&id)), essence(&only_one.note(&id)));
+
+    // And back: an edit made at the far end of the other storage.
+    only_other.edit(&id, "From afar", "Answered", &[]);
+    assert_eq!(only_other.sync(&other).pushed, 1);
+    let (to_one, from_other) = sync_both(&both, &one, &other);
+    assert_eq!((to_one.pushed, from_other.pulled), (0, 1));
+    // The first storage was asked before the second brought the edit, and
+    // is given it by the next run.
+    assert_eq!(sync_at(&both, FIRST, &one).pushed, 1);
+    assert_eq!(only_one.sync(&one).pulled, 1);
+    assert_eq!(only_one.note(&id).content_html, "<p>Answered</p>");
+    assert_eq!(only_one.titles(), ["From afar"]);
+    for _ in 0..2 {
+        sync_both(&both, &one, &other);
+        only_one.sync(&one);
+        only_other.sync(&other);
+    }
+    assert_idle_at_both(&both, &one, &other);
+    assert_idle(&only_one, FIRST, &one);
+    assert_idle(&only_other, FIRST, &other);
+}
+
+#[test]
+fn a_deletion_reaches_every_storage_and_the_note_does_not_come_back() {
+    let (one, other) = (MemoryRemote::new(), MemoryRemote::new());
+    let (first, second, only_other) = (Device::new(), Device::new(), Device::new());
+    let gone = first.add("Gone", "Body", &[]);
+    let stays = first.add("Stays", "Body", &[]);
+    for _ in 0..2 {
+        sync_both(&first, &one, &other);
+        sync_both(&second, &one, &other);
+        only_other.sync(&other);
+    }
+
+    // Deleted on a device that has both: each storage is told once.
+    first.library.delete_note_permanently(&gone).unwrap();
+    let (to_one, to_other) = sync_both(&first, &one, &other);
+    assert_eq!((to_one.pushed, to_other.pushed), (1, 1));
+    assert_eq!(deletions_waiting(&first), 0, "told to both, it is let go");
+    assert_idle_at_both(&first, &one, &other);
+
+    // The other device hears of it from the first storage, and does not
+    // take the note back from the second, which has heard of it too.
+    let (from_one, from_other) = sync_both(&second, &one, &other);
+    assert_eq!(from_one.pulled, 1);
+    assert_eq!((from_other.pushed, from_other.pulled), (0, 0));
+    assert_eq!(second.titles(), ["Stays"]);
+    assert_eq!(deletions_waiting(&second), 0);
+    assert_idle_at_both(&second, &one, &other);
+
+    // Deleted at the far end of one storage: the device that has both
+    // passes the deletion on to the other.
+    only_other.library.delete_note_permanently(&stays).unwrap();
+    assert_eq!(only_other.sync(&other).pushed, 1);
+    assert_eq!(sync_at(&second, FIRST, &one).pulled, 0);
+    assert_eq!(sync_at(&second, SECOND, &other).pulled, 1);
+    assert!(second.titles().is_empty());
+    assert_eq!(
+        deletions_waiting(&second),
+        1,
+        "the first storage has yet to be told"
+    );
+    assert_eq!(sync_at(&second, FIRST, &one).pushed, 1);
+    assert_eq!(deletions_waiting(&second), 0);
+    let (from_one, from_other) = sync_both(&first, &one, &other);
+    assert_eq!((from_one.pulled, from_other.pulled), (1, 0));
+    assert!(first.titles().is_empty());
+    settle(&[&first, &second], &one, &other);
+    for device in [&first, &second] {
+        assert_idle_at_both(device, &one, &other);
+        assert!(device.titles().is_empty());
+        assert_eq!(deletions_waiting(device), 0);
+    }
+}
+
+#[test]
+fn a_note_changed_on_two_devices_is_kept_twice_once() {
+    let (one, other) = (MemoryRemote::new(), MemoryRemote::new());
+    let (first, second) = (Device::new(), Device::new());
+    let id = first.add("Shared", "Body", &[]);
+    settle(&[&first, &second], &one, &other);
+
+    first.edit(&id, "Shared", "Mine", &[]);
+    second.edit(&id, "Shared", "Theirs", &[]);
+    sync_both(&first, &one, &other);
+    let (from_one, from_other) = sync_both(&second, &one, &other);
+    assert_eq!((from_one.conflicts, from_other.conflicts), (1, 0));
+    assert_eq!(second.titles(), ["Shared", "Shared (conflict copy)"]);
+    assert_eq!(second.note(&id).content_html, "<p>Mine</p>");
+    // The copy goes to both; the first device gets it once.
+    settle(&[&second, &first], &one, &other);
+    assert_eq!(first.titles(), ["Shared", "Shared (conflict copy)"]);
+    for device in [&first, &second] {
+        assert_idle_at_both(device, &one, &other);
+    }
+}
+
+#[test]
+fn a_storage_that_fails_leaves_the_other_whole_and_is_caught_up_later() {
+    let (one, other) = (MemoryRemote::new(), MemoryRemote::new());
+    let (first, second) = (Device::new(), Device::new());
+    for index in 0..6 {
+        first.add(&format!("Note {index}"), "Body", &[]);
+    }
+    other.fail_uploads_after(2);
+    assert_eq!(sync_at(&first, FIRST, &one).pushed, 6);
+    let options = SyncOptions {
+        destination: SECOND.to_owned(),
+        ..SyncOptions::default()
+    };
+    assert!(sync_with_remote(&first.library, &other, &options, |_| {}).is_err());
+    // The first storage has the library, whatever became of the second.
+    assert_eq!(second.sync(&one).pulled, 6);
+    first.sync(&one);
+    second.sync(&one);
+    first.sync(&one);
+    assert_idle(&first, FIRST, &one);
+
+    other.stop_failing();
+    // What had arrived is found there; the rest goes now.
+    assert_eq!(sync_at(&first, SECOND, &other).pushed, 4);
+    assert_idle_at_both(&first, &one, &other);
+    assert_eq!(Device::new().sync(&other).pulled, 6);
+}
+
+#[test]
+fn a_storage_that_is_removed_is_forgotten_and_nothing_else_is() {
+    let (one, other) = (MemoryRemote::new(), MemoryRemote::new());
+    let first = Device::new();
+    let kept = first.add("Kept", "Body", &[]);
+    let gone = first.add("Gone", "Body", &[]);
+    sync_both(&first, &one, &other);
+    first.library.delete_note_permanently(&gone).unwrap();
+    // The first storage is told; the second is removed before it is.
+    sync_at(&first, FIRST, &one);
+    assert_eq!(deletions_waiting(&first), 1);
+    let files = other.paths().len();
+    first.library.remove_sync_destination(SECOND).unwrap();
+    assert_eq!(other.paths().len(), files, "nothing is removed there");
+    let storages = first.library.sync_destinations().unwrap();
+    assert_eq!(storages.len(), 1);
+    assert_eq!(storages[0].id, FIRST);
+    assert_eq!(first.titles(), ["Kept"]);
+    assert_eq!(
+        deletions_waiting(&first),
+        0,
+        "no deletion waits for a storage that is gone"
+    );
+    assert_idle(&first, FIRST, &one);
+
+    // Added again as what it is, a library that is there: the two are
+    // joined, and the note that was deleted here since is in it still.
+    choose(&first.library, &other, SECOND, "/Bever", Choice::Existing).unwrap();
+    let report = sync_at(&first, SECOND, &other);
+    assert_eq!((report.pulled, report.conflicts), (2, 0));
+    assert_eq!(first.titles(), ["Gone", "Kept"]);
+    assert_eq!(first.note(&kept).content_html, "<p>Body</p>");
+    // With its last storage a library keeps what it has to tell: the
+    // storage may be added again.
+    first.library.delete_note_permanently(&kept).unwrap();
+    first.library.remove_sync_destination(SECOND).unwrap();
+    assert_eq!(deletions_waiting(&first), 1, "the first has yet to be told");
+    first.library.remove_sync_destination(FIRST).unwrap();
+    assert!(first.library.sync_destinations().unwrap().is_empty());
+    assert_eq!(deletions_waiting(&first), 1);
 }

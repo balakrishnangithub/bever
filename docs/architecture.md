@@ -18,7 +18,7 @@ Reusable Rust core (crates/bever-core)
        ├── Blob store: content-addressed attachment bytes
        ├── ENEX/ENML: import, export, editable representation
        ├── Text recognition: a queue of images to read
-       └── Sync engine: revisions, merging, a storage trait, the pCloud client
+       └── Sync engine: revisions, merging, a storage trait, the pCloud, Google Drive and WebDAV clients
 ```
 
 The browser adapter in `src/lib/browserApi.ts` exists only to exercise the interface during development and in the browser check. It is not the production persistence layer.
@@ -39,6 +39,8 @@ The browser adapter in `src/lib/browserApi.ts` exists only to exercise the inter
 - `tasks.rs`: Evernote's tasks, from an export or from Evernote's files, as checklists in their note.
 - `ocr.rs`: reads queued images with the bundled models.
 - `pcloud.rs`: client for pCloud's HTTPS API with host allowlisting, retries, and streamed transfers.
+- `gdrive.rs`: client for Google Drive's API: the sign-in and its tokens, files and folders found by name and known by identifier, and streamed transfers.
+- `webdav.rs`: client for a folder at a WebDAV server: what its address may be, listing, and streamed transfers.
 - `sync/`: the engine and what stops it (`mod.rs`), notes (`notes.rs`), metadata (`metadata.rs`), the storage trait and its in-memory test implementation (`remote.rs`), bounded parallel transfers (`transfer.rs`), the record a run leaves of itself (`history.rs`), the folder a library is kept in and how it is told from another library (`folder.rs`), and the way to a storage service over HTTP (`transport.rs`).
 
 ## Shell modules
@@ -47,10 +49,11 @@ The browser adapter in `src/lib/browserApi.ts` exists only to exercise the inter
 - `commands.rs`: library commands. Each runs on a blocking thread, never on the UI thread.
 - `files.rs`: everything that touches the user's files — native file dialogs, import, export, attaching, saving and opening attachments, opening links.
 - `protocol.rs`: the `bever:` protocol.
-- `pcloud_auth.rs`, `android_oauth.rs`, `credentials.rs`: sign-in and token storage.
+- `storage.rs`: the storages the library is synchronized with: which there are, the way to each, adding a WebDAV server and removing a storage. The one place that knows which storage services there are.
+- `pcloud_auth.rs`, `google_auth.rs`, `android_oauth.rs`, `credentials.rs`: the sign-ins to pCloud and to Google in the browser, the links by which they come back on Android, and the keeping of each storage's secret in the system's credential vault.
 - `ocr_worker.rs`: the background text-recognition worker.
 - `sync_controller.rs`, `sync_platform.rs`, `awake.rs`: the single synchronization worker, what stops it, its platform lifetime, and the request to Windows to stay awake while it runs.
-- `sync_folder.rs`: looking at the folders of the storage and choosing the one the library is kept in.
+- `sync_folder.rs`: looking at the folders of a storage and choosing the one the library is kept in there.
 
 ## Trust boundary
 

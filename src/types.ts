@@ -411,14 +411,28 @@ export interface OcrStatus {
   running: boolean;
 }
 
+/** The sign-in to pCloud. Connected, pCloud is one of the library's storages. */
 export interface PCloudStatus {
   connected: boolean;
   email: string | null;
   hostname: string;
-  lastSyncAt: number | null;
   authorizationPending: boolean;
+}
+
+/** A storage this library is synchronized with. Each holds all of it. */
+export interface StorageStatus {
+  id: string;
+  /** Which storage service it is: `pcloud`, `webdav` or `gdrive`. */
+  service: string;
+  /** What it is called: the service, and for WebDAV the server. */
+  label: string;
+  /** Whose storage it is there, where that is known. */
+  account: string | null;
+  /** Whether the sign-in for it is on this device. */
+  connected: boolean;
   /** The folder this library is kept in there, once that is settled. */
   folder: string | null;
+  lastSyncAt: number | null;
 }
 
 /** A folder at the storage, as shown to whoever chooses where the library is kept. */
@@ -466,6 +480,8 @@ export interface SyncStatus {
  * device slept or went off, under it.
  */
 export interface SyncRun {
+  /** Which of the library's storages the run was with. */
+  destination: string;
   startedAt: number;
   /** When the run was last seen at work. */
   activeAt: number;

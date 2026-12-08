@@ -91,6 +91,7 @@ describe('app-wide sync state', () => {
 
   it('reads the record of runs when a run begins and when it ends, not at every step', async () => {
     const run = {
+      destination: 'pcloud',
       startedAt: 1,
       activeAt: 2,
       endedAt: 2,

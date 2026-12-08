@@ -15,6 +15,7 @@ import type {
   OcrStatus,
   Overview,
   PCloudStatus,
+  StorageStatus,
   PickedFile,
   Resource,
   SaveNote,
@@ -125,14 +126,26 @@ export interface BeverApi {
   /** The latest runs, newest first. */
   syncHistory: () => Promise<SyncRun[]>;
   /** What is in a folder of the storage; `/` is its top. */
-  lookAtSyncFolder: (path: string) => Promise<SyncFolderView>;
+  /** The storages this library is synchronized with. */
+  storages: () => Promise<StorageStatus[]>;
+  /** Makes a WebDAV folder one of them, once the server has taken the sign-in. */
+  addWebdavStorage: (address: string, user: string, password: string) => Promise<StorageStatus>;
+  /**
+   * Signs in to Google Drive in the browser and makes it one of them. On
+   * Android the answer comes later, by an event, and this resolves to null.
+   */
+  connectGoogleDrive: () => Promise<StorageStatus | null>;
+  /** Abandons a sign-in to Google that is still waiting. */
+  cancelGoogleConnect: () => Promise<void>;
+  /** Stops synchronizing with one. Nothing is changed there. */
+  removeStorage: (id: string) => Promise<StorageStatus[]>;
+  lookAtSyncFolder: (storage: string, path: string) => Promise<SyncFolderView>;
   /** Settles the folder the library is kept in: a new one, or one that holds a library. */
-  chooseSyncFolder: (path: string, existing: boolean) => Promise<PCloudStatus>;
+  chooseSyncFolder: (storage: string, path: string, existing: boolean) => Promise<StorageStatus[]>;
   pcloudStatus: () => Promise<PCloudStatus>;
   connectPcloud: () => Promise<PCloudStatus>;
   cancelPcloudConnect: () => Promise<PCloudStatus>;
   connectPcloudToken: (accessToken: string, hostname: string) => Promise<PCloudStatus>;
-  disconnectPcloud: () => Promise<PCloudStatus>;
   /**
    * Removes the library, the pCloud login, and the interface's preferences
    * from this device. The application ends; nothing changes in pCloud.
@@ -230,13 +243,17 @@ const tauriApi: BeverApi = {
   syncStatus: () => invoke('sync_status'),
   stopSync: () => invoke('stop_sync'),
   syncHistory: () => invoke('sync_history'),
-  lookAtSyncFolder: (path) => invoke('look_at_sync_folder', { path }),
-  chooseSyncFolder: (path, existing) => invoke('choose_sync_folder', { path, existing }),
+  storages: () => invoke('storages'),
+  addWebdavStorage: (address, user, password) => invoke('add_webdav_storage', { address, user, password }),
+  connectGoogleDrive: () => invoke('connect_google_drive'),
+  cancelGoogleConnect: () => invoke('cancel_google_connect'),
+  removeStorage: (id) => invoke('remove_storage', { id }),
+  lookAtSyncFolder: (storage, path) => invoke('look_at_sync_folder', { storage, path }),
+  chooseSyncFolder: (storage, path, existing) => invoke('choose_sync_folder', { storage, path, existing }),
   pcloudStatus: () => invoke('pcloud_status'),
   connectPcloud: () => invoke('connect_pcloud'),
   cancelPcloudConnect: () => invoke('cancel_pcloud_connect'),
   connectPcloudToken: (accessToken, hostname) => invoke('connect_pcloud_token', { accessToken, hostname }),
-  disconnectPcloud: () => invoke('disconnect_pcloud'),
   eraseLocalData: () => invoke('erase_local_data'),
 };
 

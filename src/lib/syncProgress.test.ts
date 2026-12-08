@@ -5,6 +5,7 @@ import { describeRetries, describeRun, formatBytes, formatDuration } from './syn
 
 function run(rest: Partial<SyncRun>): SyncRun {
   return {
+    destination: 'pcloud',
     startedAt: 1_000_000,
     activeAt: 1_000_000 + 17 * 60_000,
     endedAt: 1_000_000 + 17 * 60_000,

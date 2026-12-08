@@ -1,6 +1,8 @@
-# pCloud synchronization
+# Synchronization
 
-Bever uses pCloud as file storage. It does not deploy compute, a database, or an API service to pCloud.
+Bever synchronizes a library with file storage of your own: pCloud, Google Drive, or a folder at a server that offers WebDAV (Nextcloud, ownCloud, Koofr, a Synology or QNAP device, and many others). It uses the storage as storage. It does not deploy compute, a database, or an API service there.
+
+A library can be kept in several storages at once; see [Several storages](#several-storages).
 
 ## Remote layout
 
@@ -16,15 +18,28 @@ Bever uses pCloud as file storage. It does not deploy compute, a database, or an
 
 A note envelope holds the note's ID, a revision that only grows, the update time, the device that wrote it, a deletion flag, and the note itself unless it is deleted. It also describes the notebook the note is in, and that notebook's stack, so that a note can be filed before the notebook list that names its notebook has arrived. Attachment bytes are separate files named by their SHA-256, so an attachment shared by several notes is stored once.
 
-pCloud's listing of a folder gives, for every file, a number that stands for its content. The library keeps the number it last saw for each envelope and for the metadata, so listing the two folders is enough to tell what changed: nothing is downloaded to find out.
+A listing of a folder gives, for every file, something that stands for its content: pCloud a number, Google Drive a checksum, a WebDAV server the file's entity tag. The library keeps what it last saw for each envelope and for the metadata, so listing the two folders is enough to tell what changed: nothing is downloaded to find out.
 
-Every device that synchronizes a library must run the same version.
+The layout is the same in every storage, whichever service it is. A folder written by one version of Bever is read by the others from 1.0.0 on, which ignore what they do not know (`library.json`).
+
+## Several storages
+
+A library can be kept in more than one storage: pCloud and Google Drive, a WebDAV server beside either, or two servers. **Each holds the whole library, in the layout above, and none is the first among them.** A device synchronizes with any of them, or with several; devices need not use the same ones.
+
+- **Sync now** goes to each storage of the device in turn, in the order they were added. What one storage brings is given to the next ones by the same or the next run, so a device that uses two storages keeps both the same, and carries changes from the devices that use only the one to those that use only the other.
+- **A storage that fails does not keep the others from being synchronized.** The run says which storage failed and why, and that the others were synchronized. What the failed one missed, it is given by the next run.
+- **What a device knows is kept by storage**: the folder the library is in there, which library that folder said it holds, what was last seen of each note and of the notebook list, and when it was last synchronized with. A note counts as changed for a storage when it is not what that storage was last known to have, whatever the other storages have.
+- **A note is sent to a storage once**, and a storage is not sent what it has: a note received from one storage is recognised in the other by its content, without a second copy, a conflict, or an upload.
+- **A deletion is told to every storage.** It is remembered until each has been told, so that a storage that was not reachable at the time does not bring the note back.
+- **Removing a storage** (Settings → **Remove**) makes the device forget it and its sign-in. Nothing is removed there, and no note on the device. Added again, with its folder chosen as an existing library, the two are brought together as when a library is joined.
+
+What this is, and is not: two storages are two whole copies of the library, each usable by itself, so that one that is lost, closed or unreachable takes nothing with it. They are made the same by the devices that use both, when those synchronize; there is nothing that copies from one storage to the other without a device. And it is no substitute for exports or backups: a note deleted on a device is deleted in every storage.
 
 ## Where a library is kept
 
-A library is kept in one folder, and a folder holds one library. One account can therefore hold several: two people who share an account, or one person with two libraries, each in a folder of its own. Nothing of one is read or written by the devices of another, attachments included.
+At a storage, a library is kept in one folder, and a folder holds one library. One account can therefore hold several: two people who share an account, or one person with two libraries, each in a folder of its own. Nothing of one is read or written by the devices of another, attachments included.
 
-The folder is chosen once on each device, in Settings, after connecting:
+The folder is chosen once on each device for each storage, in Settings, after the storage is added:
 
 - **Start a new library.** A folder is made where it is told, named `Bever` unless another name is given, and `Bever 2` is offered where `Bever` is taken. The folder must be new or empty: a library is not started among other things, nor in or under the name of a folder that holds a library. The folder is marked at once, before anything is synchronized, so that no second library can be started in it meanwhile. The next run uploads every note of the device.
 - **Join an existing library.** The folder of a library is opened and chosen. Its notes come to the device, and the notes of the device are added to it. A device that has notes of its own is asked first, because two libraries become one and stay one: a note that both have, and have differently, is kept twice, as a conflict copy, since neither is known to be the later; and a note the library had deleted that the device still has stays.
@@ -43,11 +58,13 @@ A run that stops for one of these changes nothing on either side. The folder is 
 
 Choosing a folder as an existing library when it holds the library the device already synchronizes with (it was moved, or renamed) keeps what the device knows: the next run transfers nothing but what changed. Choosing any other folder forgets it, because it is true of the other library: every note is then compared with what is there, or uploaded. Nothing is ever removed from the folder that is left.
 
-A library that was synchronized before folders could be chosen (1.0.0 to 1.5.0) is kept in `/Bever` and stays there without being asked anything. Its folder has no `library.json`; the first run of this version writes one, last, and the other devices learn the identifier from it. Earlier versions ignore the file.
+A library that was synchronized before folders could be chosen (1.0.0 to 1.5.0) is kept in `/Bever` and stays there without being asked anything. Its folder has no `library.json`; the first run of a later version writes one, last, and the other devices learn the identifier from it. Earlier versions ignore the file.
 
-The folder, and the identifier of its library, are settings of the device. They are not synchronized.
+The folder, and the identifier of its library, are kept on the device with the storage they belong to. They are not synchronized.
 
 ## Connection
+
+### pCloud
 
 Desktop OAuth uses pCloud's implicit token grant with `http://127.0.0.1:53682/` as its redirect. The native listener is bound before the browser opens, so a fast authorization cannot arrive before it is ready. A loopback web page converts the URL fragment into a local callback; the native process accepts it only from that page's own origin and only with the expected OAuth state. A request with the wrong state is refused and the sign-in keeps waiting. A sign-in that is not completed can be cancelled, and otherwise ends after five minutes.
 
@@ -58,6 +75,29 @@ Android uses the native `bever://oauth/pcloud` deep link instead of a loopback s
 Only `api.pcloud.com` and `eapi.pcloud.com` are accepted as API hosts. Download hosts must be pCloud subdomains.
 
 The access token is kept in the operating system credential vault (Keystore-backed encrypted preferences on Android), not in the notes database. It is sent in an `Authorization` header. Addresses are removed from network error messages before they are shown or logged, and a token that pCloud rejects produces a request to reconnect.
+
+### Google Drive
+
+**Settings & sync → Add Google Drive** opens Google's own page in the browser, where the account is chosen and Bever is allowed its permission. No page of Bever's asks for a Google password.
+
+- **One permission is asked for**, `drive.file`: to see and change the files and folders that Bever itself made in the Drive. Nothing else in the Drive is shown to Bever, so it can neither list nor read nor change it. This is the narrowest permission Google has for storing files, and the reason Google asks for no review of the application.
+- **What that means for folders.** The chooser shows the folders Bever made, from this device or from another that signed in to the same account, and no others. A library is started in a folder Bever makes, at the top of the Drive or inside a folder it made before; a folder made by hand in Google Drive cannot be chosen. A library's folder that is moved or renamed by hand is missed by the next run, as in any storage, and is found again by choosing it as an existing library, as long as it is still inside what Bever made.
+- **The sign-in.** On a computer Google answers at an address of that computer (`http://127.0.0.1`, at a port that is free), which is listened at before the browser is opened. On Android it answers with a link that opens Bever (`io.github.balakrishnangithub.bever:/oauth2redirect`). Either answer is taken only with the word that was sent along, and is of use only with a proof that never left the device (PKCE). A sign-in that is not completed can be cancelled, and otherwise ends after five minutes.
+- **What is kept.** What stays of the sign-in (Google's refresh token) is kept in the operating system credential vault, not in the notes database; the tokens that requests are made with live an hour and are kept in memory only. They travel in the `Authorization` header or in the body of a request, never in an address. A sign-in that Google no longer accepts (it was withdrawn in the Google account, or lapsed) produces a request to remove Google Drive and add it again.
+- **The registration.** Google knows an application by identifiers that are part of the application: one for computers and one for Android, both in `gdrive.rs`. The one for computers comes with what Google calls a client secret, which is none: Google says of every application that runs on a person's own device that it cannot keep one, and what is sent with it is of no use without the code Google hands to that device and the proof that device holds. The registration for Android names the application and the key it is signed with; a build that is signed with another key needs a registration of its own.
+
+Files and folders are known to Google by identifiers, not by where they are, and it lets several in one place have one name. The adapter finds a folder by its name once in a run and remembers it. Where two devices made the same thing at the same moment, the folder made first and the file changed last stand for both, for every device alike, and nothing is removed.
+
+### WebDAV
+
+A WebDAV storage is a folder at a server, given by its address, a user name and a password. The server's own instructions give the address; for Nextcloud it is `https://<server>/remote.php/dav/files/<user>/`. Where the account signs in in two steps, the server issues a password for programs (an "app password"), and that is the one to use.
+
+- **The address must begin with `https://`.** `http://` is taken only for a device on the local network (an address in a private range, or a name such as `nas` or `diskstation.local`), which often has no certificate a program can check; over the internet it would send the password unprotected, and is refused. A certificate that cannot be checked is not accepted: a device with a certificate of its own making is reached by `http://` on the local network, or given a certificate that can be checked.
+- **The sign-in is tried before the storage is added.** A wrong address, a wrong password, or an address at which there is no folder is said then, in words, and nothing is kept.
+- **The password is kept in the operating system credential vault**, under a name of its own for each storage, not in the notes database; the address and the user name are kept with the library. The password travels in the `Authorization` header of each request (HTTP Basic), never in an address.
+- Bever works below the folder the address names and nowhere else at the server.
+
+What is asked of a server is the plain part of WebDAV: `PROPFIND` with depth 1, `MKCOL`, `PUT`, `GET`. A listing's `getetag` is what stands for a file's content. Where a server answers an upload with the entity tag (Nextcloud and ownCloud do), the uploaded file is known at once; where it does not, the next run reads that note once more to see that it is its own.
 
 ## What one run does
 
@@ -71,6 +111,8 @@ In this order:
 
 A run that is interrupted leaves both sides consistent. The next run continues from there: notes and attachments that already arrived are not transferred again.
 
+A run is with one storage. Where the library has several, **Sync now** makes one after another, each in this order, and each is in the record of runs under its storage.
+
 ## Conflicts and deletions
 
 - **Edited on both sides.** The remote version becomes the note. Your version is kept beside it as a separate note titled as a conflict copy. The decision is made in the same database transaction that applies the remote note, so an edit saved while its attachments were downloading is not lost.
@@ -79,6 +121,7 @@ A run that is interrupted leaves both sides consistent. The next run continues f
 - **Deleted on both sides, or deleted and untouched.** The note is removed. A deletion record is uploaded once, not on every run.
 - **Open in the editor while a run changes it.** Saving reports that the note changed underneath; your text is saved as a conflict copy instead of overwriting the incoming version.
 - **Metadata.** A deleted notebook, stack, tag, or shortcut is removed on other devices. A shortcut is identified by what it points to, so two devices that star the same note agree.
+- **Across two storages.** The rules above hold for each storage by itself. A note that was changed through one storage and deleted through another, by devices that had not heard of each other's doing, is deleted: the device that uses both tells the deletion to the storage that has the change.
 
 Changing a note's date to an earlier one is an edit like any other and is uploaded.
 
@@ -87,14 +130,14 @@ Changing a note's date to an earlier one is an edit like any other and is upload
 - Up to four transfers run at a time. Database writes and progress stay on one thread.
 - Attachments are uploaded from, and downloaded into, the attachment store as streams. A downloaded attachment is accepted only if its bytes hash to the SHA-256 it was requested by.
 - Each request has its own time limit, scaled to the size of the transfer, so a large attachment is not cut off.
-- A request that does not complete is made again: when the connection is lost, when pCloud does not answer in time, when it answers that it is being asked too much (HTTP 429, or a result code from 4000 to 4999), or with a fault of its own. It is made up to five more times, after 1, 3, 9, 27 and 60 seconds. That is a minute and a half in all: long enough for a connection to come back after a device wakes or a router restarts, so that a run of hours is not lost to a gap of seconds. Errors that asking again cannot fix, such as a rejected token or a full account, stop the run with a message.
+- A request that does not complete is made again: when the connection is lost, when the storage does not answer in time, when it answers that it is being asked too much (HTTP 429, or pCloud's result codes from 4000 to 4999), or with a fault of its own; and when a WebDAV server says that it does not have a file it has just listed, as one may that keeps its files in several places. It is made up to five more times, after 1, 3, 9, 27 and 60 seconds. That is a minute and a half in all: long enough for a connection to come back after a device wakes or a router restarts, so that a run of hours is not lost to a gap of seconds. Errors that asking again cannot fix, such as a rejected token or a full account, stop the run with a message.
 - A connection that has carried nothing for 30 seconds is probed, so that one whose other end is gone is found out instead of being waited on.
 - A note whose attachment cannot be read on this device is held back, and the other notes go. The file may be missing; another program may hold it; or the security software of the device may withhold it. The run says which note and which attachment, and why, and the next run tries again. See [When a file cannot be read](#when-a-file-cannot-be-read).
 - Note bodies are handled 32 at a time, which bounds memory however large the library is.
 
 ## Requests
 
-pCloud limits how often it is asked, and every request costs a round trip, so a run makes as few as it can. The application shows the count after each run.
+A storage service limits how often it is asked, and every request costs a round trip, so a run makes as few as it can. The application shows the count after each run. The numbers below are for one storage; a device with several makes them for each.
 
 | What a run does                                     | Requests |
 | --------------------------------------------------- | -------- |
@@ -115,6 +158,19 @@ pCloud limits how often it is asked, and every request costs a round trip, so a 
 - **A download takes two requests a file**: pCloud first gives the address of a file's content and then the content. A new device therefore makes about two requests for every note and attachment it receives.
 - **Before the metadata is uploaded, the folder is listed once more**, to see whether another device uploaded its own in the meantime.
 
+With Google Drive:
+
+- **A run begins with two requests more**: for a token, and to find the library's folder, which is known there by an identifier. A run with nothing to do therefore makes four.
+- **A note is a request**, as with WebDAV. An attachment of up to 5 MiB is one request, a larger one two: it is announced, and then sent as a stream.
+- **A listing gives a thousand files at a time**, so a library of ten thousand notes is listed in ten requests where pCloud needs one.
+- **A download is one request a file.**
+- Google counts requests against a budget per minute that all who use Bever share, and a larger one for each person. A request that is refused for it is made again after a pause, and counted. Nothing is charged for it.
+
+With a WebDAV server the table holds but for two things, which are WebDAV's:
+
+- **A note is a request**, where pCloud takes 32 in one. They are sent four at a time. A first run therefore makes about one request for every note and one for every attachment.
+- **A download is one request a file**, where pCloud needs two.
+
 The application also shows the current operation, elapsed time, network time, and bytes transferred. These describe activity; they are not a benchmark.
 
 ## When a run does not go smoothly
@@ -134,11 +190,11 @@ Such a file now costs its note and nothing more:
 
 A judgement of this kind is the security software's own. Bever does not ask for exceptions and does not work around it. A file that the software has removed from the library is missing from then on; importing the note again brings it back, and the software may judge it again.
 
-### When the connection or pCloud fails
+### When the connection or the storage fails
 
-A failure is named for what it is: no connection (with the system's reason, such as a name that cannot be found), no answer in time, a connection that broke off, pCloud asking for fewer requests, pCloud failing inside, a sign-in it no longer accepts, a full account. Addresses are never part of the words.
+A failure is named for what it is: no connection (with the system's reason, such as a name that cannot be found), no answer in time, a connection that broke off, the storage asking for fewer requests, the storage failing inside, a sign-in it no longer accepts, a full account. Addresses are never part of the words. Where the library has several storages, the storage is named first.
 
-While a run goes, and when it ends, the application says how many requests had to be made again, and how many of those because pCloud asked for fewer. A run that ends in spite of asking again says so with the last reason.
+While a run goes, and when it ends, the application says how many requests had to be made again, and how many of those because the storage asked for fewer. A run that ends in spite of asking again says so with the last reason.
 
 ### When the device goes to sleep
 
@@ -148,15 +204,15 @@ While a run goes, Windows is asked to keep the system awake; the screen turns of
 
 A run can be stopped at any moment, in Settings where it was started. It ends at once:
 
-- A transfer that is under way is cut off at its next piece. pCloud keeps nothing of an upload that did not arrive whole.
+- A transfer that is under way is cut off at its next piece. pCloud keeps nothing of an upload that did not arrive whole; a WebDAV server is told the length of each file before it is sent, so that it can tell one that did not arrive whole, and no file is taken for sent that the server did not confirm.
 - A request that hangs on a connection that carries nothing is not waited for. Every request runs apart from the run, which only waits for its answer and stops waiting when it is stopped.
 - A pause between two attempts ends.
 
-Stopping is not a failure. What was transferred stays on both sides, and the next run goes on from there.
+Stopping is not a failure. What was transferred stays on both sides, and the next run goes on from there. Where the library has several storages, stopping ends the run with the one that is being synchronized, and the ones after it are not begun.
 
 ## The record of runs
 
-The library keeps a record of its latest twenty runs: when each began and ended, how it ended (complete, stopped, failed and why), what it moved, how many notes it held back, and how many requests it made again. It is written when a run begins, every few seconds as it goes, and when it ends. A run that never got to say how it ended is therefore still in it, with the time it was last seen at work: the application was closed, or the device slept or went off, under it.
+The library keeps a record of its latest twenty runs: which storage each was with, when it began and ended, how it ended (complete, stopped, failed and why), what it moved, how many notes it held back, and how many requests it made again. It is written when a run begins, every few seconds as it goes, and when it ends. A run that never got to say how it ended is therefore still in it, with the time it was last seen at work: the application was closed, or the device slept or went off, under it.
 
 Settings shows the record under **Recent runs**, and opens it by itself when the latest run did not end well. The record stays on the device and is not synchronized.
 
@@ -178,27 +234,30 @@ This is a simple revision-based format, not a CRDT or an end-to-end encrypted va
 - A run is not a multi-device transaction. Two devices may synchronize at the same moment: each files what it receives correctly and merges the other's notebook list, but what the other device uploads during the run arrives with the next run, so run both once more afterwards. If both edit the same note in that moment, one edit can be replaced by the other without a conflict copy.
 - A conflict is resolved per note, not per paragraph: both versions are kept and you merge them.
 - Remote JSON and attachments are not encrypted by the application. HTTPS protects transport, not access by the storage provider.
-- Attachment files that no note uses any more are removed from the device but stay in pCloud.
+- Attachment files that no note uses any more are removed from the device but stay in the storage.
+- Storages are made the same by devices, not by each other: a change that reached one storage reaches another when a device that uses both synchronizes.
+- With Google Drive or a WebDAV server, a first run makes a request for every note and every attachment, and takes correspondingly longer than with pCloud.
+- In Google Drive a library is where Bever put it: a folder made there by hand cannot be chosen, because Google does not show it to Bever.
 - The same Evernote export imported separately on two devices is synchronized as two sets of notes.
 - The earlier versions of a note that are kept before it is changed stay on the device that kept them.
 - Synchronization is not a substitute for independent backups or ENEX exports.
 
 ## One engine, and what a storage service adds to it
 
-pCloud is the one storage service Bever synchronizes with. What is not pCloud's own is kept apart from it, so that another service means writing what is that service's and nothing twice:
+Bever synchronizes with pCloud, with Google Drive and with WebDAV servers. What is not a service's own is kept apart from it, so that another service means writing what is that service's and nothing twice:
 
-- **The engine** (`sync/mod.rs`, `notes.rs`, `metadata.rs`, `transfer.rs`, `history.rs`, `folder.rs`) knows a storage only as the `RemoteStore` trait: make a folder, list one, download a file, upload files. Revisions, conflicts, deletions, the order of a run, holding back a note whose file cannot be read, stopping, and the record of runs are all here. So is the folder a library is kept in (`folder.rs`): what is shown of a folder to whoever chooses one, what choosing does to the library, and how a run tells its library from another. A further service gets all of it by listing folders, which it must do anyway.
+- **The engine** (`sync/mod.rs`, `notes.rs`, `metadata.rs`, `transfer.rs`, `history.rs`, `folder.rs`, `destination.rs`) knows a storage only as the `RemoteStore` trait: make a folder, list one, download a file, upload files. Revisions, conflicts, deletions, the order of a run, holding back a note whose file cannot be read, stopping, and the record of runs are all here. So is the folder a library is kept in (`folder.rs`): what is shown of a folder to whoever chooses one, what choosing does to the library, and how a run tells its library from another. A further service gets all of it by listing folders, which it must do anyway. That a library has several storages is the engine's too (`destination.rs`): what is known of each is kept under its name, a note is told changed for each by itself, and a deletion waits until each has been told.
 - **The transport** (`sync/transport.rs`) is how any service is reached over HTTP: each request runs apart from the run so that stopping is immediate, a request that does not complete is made again after growing pauses, a local file that cannot be read is told apart from a lost connection, a download arrives in pieces, addresses are kept out of errors, and everything is counted.
-- **The adapter** (`pcloud.rs`) is what is pCloud's: its hosts, its methods, the form of an upload, what its result codes mean, where content may be fetched from. The sign-in (`pcloud_auth.rs` in the shell) is pCloud's too.
-- **The shell** chooses the storage in one place (`remote_store` in `src-tauri/src/lib.rs`) and hands the engine a `RemoteStore`. The worker, its status, stopping, quitting, staying awake and choosing the folder (`sync_folder.rs`) do not know which service it is; the chooser in the interface (`SyncFolderDialog.tsx`) is told the service's name and nothing else.
+- **An adapter** is what is one service's. `pcloud.rs`: pCloud's hosts, its methods, the form of an upload, what its result codes mean, where content may be fetched from; its sign-in (`pcloud_auth.rs` in the shell) is pCloud's too. `gdrive.rs`: Google's addresses, how a sign-in is asked for and completed and a token had, that files are known by identifiers and found by name, and the three ways a file is sent; its sign-in in the shell (`google_auth.rs`) is the opening of the browser and the waiting for the answer. `webdav.rs`: how a folder is listed and made and a file put and fetched, what an address may be, and how a listing is read as servers write it. An adapter says how many files it takes with one upload, and the engine sends them side by side where that is one.
+- **The shell** knows which services there are in one place (`storage.rs`): it lists the library's storages, adds and removes one, and hands the engine a `RemoteStore` for each. The worker, its status, stopping, quitting, staying awake and choosing the folder (`sync_folder.rs`) do not know which service it is; the chooser in the interface (`SyncFolderDialog.tsx`) is told the storage's name and nothing else, and the list of storages (`SyncStorages.tsx`) has a form for each service's sign-in.
 
 ## Testing
 
-The engine talks to storage through the `RemoteStore` trait. Tests run two libraries against an in-memory implementation with failure injection and cover push, pull, conflict copies, note and metadata deletion, name merges, an interrupted run that is resumed, a device that joins while another is still uploading, a notebook list changed by another device during a run, a deletion record uploaded once, a missing attachment, an attachment that cannot be read, a run that is stopped and finished by the next, the record of runs, a request cut off after some of its notes were stored, and the number of requests each kind of run makes. For the folder: two libraries in one account that never see each other's notes, a folder that is taken and cannot be taken again, a library from before folders were chosen that goes on where it was, a folder that was moved and is found again without a transfer, another library in the folder that is not taken for this one, and two libraries joined with nothing lost.
+The engine talks to storage through the `RemoteStore` trait. Tests run two libraries against an in-memory implementation with failure injection and cover push, pull, conflict copies, note and metadata deletion, name merges, an interrupted run that is resumed, a device that joins while another is still uploading, a notebook list changed by another device during a run, a deletion record uploaded once, a missing attachment, an attachment that cannot be read, a run that is stopped and finished by the next, the record of runs, a request cut off after some of its notes were stored, and the number of requests each kind of run makes. For the folder: two libraries in one account that never see each other's notes, a folder that is taken and cannot be taken again, a library from before folders were chosen that goes on where it was, a folder that was moved and is found again without a transfer, another library in the folder that is not taken for this one, and two libraries joined with nothing lost. For several storages: a library that is whole in each of two and idle in both afterwards, what one storage brings given to the other in both directions, a deletion that reaches every storage and a note that does not come back, a note changed on two devices kept twice and no more, a storage that fails while the other is whole and is caught up later, a storage that is removed and forgotten, and a library of 1.6.1 taken over as it was.
 
-The transport is tested against a server on the same computer: an upload and a download that are stopped while nothing moves return within moments, a pause between attempts ends when the run is stopped, a request that is turned away is made again and counted, one that is refused is not, a download that breaks off is asked for again, a local file that cannot be read is not taken for a lost connection, and a full disk is not taken for one either. The pCloud adapter is tested against such a server answering as pCloud does: files go up and come down, content is fetched only from where the service is, and pCloud's own word for being asked too much is counted.
+The transport is tested against a server on the same computer: an upload and a download that are stopped while nothing moves return within moments, a pause between attempts ends when the run is stopped, a request that is turned away is made again and counted, one that is refused is not, a download that breaks off is asked for again, a local file that cannot be read is not taken for a lost connection, and a full disk is not taken for one either. The pCloud adapter is tested against such a server answering as pCloud does: files go up and come down, content is fetched only from where the service is, and pCloud's own word for being asked too much is counted. The WebDAV adapter is tested against one answering as a WebDAV server does: folders are made and listed, files go up and come down under names with spaces and signs, what an upload is answered with is what a listing says, a server that says nothing of an uploaded file is believed to have changed it, a wrong password and a wrong address are said in words without the address, being asked too much is counted, two libraries are synchronized through it with a request for each note, and listings are read as servers write them (another prefix, addresses in full, weak tags, properties that were not found). What an address may be is tested by itself. The Google Drive adapter is tested against a server answering as Google Drive does: folders made and listed, more files than a page of a listing holds, a file put in the place of the one of its name and not beside it, a large file announced and sent as a stream, two things of one name of which one stands for both, a token had anew when Google says it is no longer good, a sign-in that is no longer accepted said in words, being asked too much, a full storage, a client that is stopped, and two libraries synchronized through it with nothing made twice. The sign-in is tested by itself: what is asked of Google, an answer that belongs to another sign-in turned away, one that was refused in the browser, and one that is given up.
 
-`tests/native-sync.mjs` drives the built Windows application through a whole first synchronization against such a stand-in, which the test itself runs:
+`tests/native-sync.mjs` drives the built Windows application through a whole first synchronization against such a stand-in for pCloud, and then with one for a WebDAV server beside it; the test itself runs both:
 
 ```sh
 npm run tauri -- build --no-bundle
@@ -206,7 +265,7 @@ cargo build --release -p bever-core --example import_enex
 npm run test:sync
 ```
 
-It chooses the folder of the library in the chooser, where the stand-in also has a folder of other things and the library of somebody else. It stops a run while it goes, holds a file so that it cannot be read, closes the window during a run, stops that run and sees the application leave, kills the application during a run, reads the record of runs after each restart, and at the end removes the library's folder and sees the run miss it in words, without making it again. The application is told where the stand-in listens in `BEVER_PCLOUD_STAND_IN`, which must be `http://127.0.0.1:<port>` and is listened to only by a library that is itself named by `BEVER_DATA_DIR`. The installed application never does. While a stand-in is used no sign-in is read, saved, removed or sent, and nothing goes anywhere but to this computer. `BEVER_SYNC_ENEX` adds the notes of an export to the run.
+It chooses the folder of the library in the chooser, where the stand-in also has a folder of other things and the library of somebody else. It stops a run while it goes, holds a file so that it cannot be read, closes the window during a run, stops that run and sees the application leave, kills the application during a run, reads the record of runs after each restart, and at the end removes the library's folder and sees the run miss it in words, without making it again. In between it adds the WebDAV server as a second storage (an address that would send the password unprotected, and one where no folder is, are refused first), sees the whole library given to it and a run with nothing to do ask each storage for its two listings, a new note go to each once, the server refuse and the other storage be synchronized all the same, and the server removed and asked nothing more. The application is told where the stand-ins listen in `BEVER_PCLOUD_STAND_IN`, which must be `http://127.0.0.1:<port>`, and `BEVER_WEBDAV_STAND_IN`, an address at `http://127.0.0.1:<port>/`, and `BEVER_GDRIVE_STAND_IN`, again `http://127.0.0.1:<port>`, with which Google Drive is added without a sign-in and given the whole library; all are listened to only by a library that is itself named by `BEVER_DATA_DIR`. The installed application never does. While a stand-in is used no sign-in is read, saved, removed or sent (a stand-in is sent the word "stand-in" in place of a password), and nothing goes anywhere but to this computer. `BEVER_SYNC_ENEX` adds the notes of an export to the run.
 
 `pcloud_selftest` runs the same engine against a real account, including a run that is cut off after its notes and joined by a second device, and two libraries side by side in folders of their own, one of which is removed; it checks the request counts in the table above against pCloud itself. It works only inside a folder it creates, `/Bever-selftest-<random>`, and removes that folder afterwards; it never reads or writes `/Bever`.
 
@@ -214,4 +273,18 @@ It chooses the folder of the library in the chooser, where the stand-in also has
 cargo run --release -p bever-core --example pcloud_selftest
 ```
 
-It uses the token saved by the desktop application, or the one in `BEVER_PCLOUD_TOKEN`, and prints neither the token nor note content. Passing these tests is not a guarantee for every account, network, or device.
+It uses the token saved by the desktop application, or the one in `BEVER_PCLOUD_TOKEN`, and prints neither the token nor note content.
+
+`webdav_selftest` does the like against a real WebDAV server, named in `BEVER_WEBDAV_ADDRESS`, `BEVER_WEBDAV_USER` and `BEVER_WEBDAV_PASSWORD`: a library in a folder whose name has a space, a sign and letters beyond the plain ones, a second device, runs with nothing to do, an edit and a deletion, one library in two folders as two storages, and a folder that is removed. It works only inside a folder it creates there, `Bever-selftest-<random>`, removes it afterwards, and prints neither the sign-in nor the address nor note content. It says whether the server tells what stands for a file it was sent.
+
+```sh
+cargo run --release -p bever-core --example webdav_selftest
+```
+
+`gdrive_selftest` runs the same checks against a real Google Drive. It opens the browser for the sign-in, as the application does and with the application's registration, keeps what stays of the sign-in in memory only, works inside a folder it creates at the top of the Drive, `Bever-selftest-<random>`, and removes it afterwards.
+
+```sh
+cargo run --release -p bever-core --example gdrive_selftest
+```
+
+Passing these tests is not a guarantee for every account, server, network, or device.

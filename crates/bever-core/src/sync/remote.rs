@@ -72,6 +72,13 @@ pub trait RemoteStore: Sync {
         sink: &mut dyn FnMut(&mut dyn Read) -> Result<()>,
     ) -> Result<()>;
 
+    /// How many files the store takes with one request. The engine hands
+    /// [`RemoteStore::upload_all`] no more at a time, and so sends them side
+    /// by side where each needs a request of its own.
+    fn files_per_upload(&self) -> usize {
+        usize::MAX
+    }
+
     /// Creates or replaces files, given by name, in one folder, in as few
     /// requests as the store allows. Returns the files as the store now holds
     /// them, in the order they were given. When this fails, some of the files

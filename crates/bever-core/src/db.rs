@@ -38,6 +38,9 @@ CREATE TABLE IF NOT EXISTS notes (
     attributes_json TEXT NOT NULL DEFAULT '{}',
     evernote_guid TEXT,
     revision INTEGER NOT NULL DEFAULT 1,
+    -- Read by versions up to 1.6.1, for which a library had one storage.
+    -- Whether a storage has a note as it is here is now told by storage:
+    -- see `sync_state.local_revision`.
     dirty INTEGER NOT NULL DEFAULT 1
 );
 CREATE INDEX IF NOT EXISTS notes_evernote_guid
@@ -106,7 +109,36 @@ CREATE TABLE IF NOT EXISTS settings (
     key TEXT PRIMARY KEY,
     value TEXT NOT NULL
 );
+-- What a library knew of its one storage, up to 1.6.1. It is taken over
+-- into `sync_state` when the library is opened; see `sync::destination`.
 CREATE TABLE IF NOT EXISTS sync_items (
+    kind TEXT NOT NULL,
+    id TEXT NOT NULL,
+    remote_revision INTEGER NOT NULL DEFAULT 0,
+    synced_hash TEXT NOT NULL DEFAULT '',
+    synced_at INTEGER NOT NULL DEFAULT 0,
+    remote_version TEXT NOT NULL DEFAULT '',
+    PRIMARY KEY(kind, id)
+);
+-- The storages this library is synchronized with; see `sync::destination`.
+CREATE TABLE IF NOT EXISTS sync_destinations (
+    id TEXT PRIMARY KEY,
+    service TEXT NOT NULL DEFAULT '',
+    label TEXT NOT NULL DEFAULT '',
+    -- What is needed to reach it and is no secret.
+    config_json TEXT NOT NULL DEFAULT '{}',
+    -- The folder the library is kept in there, and which library that
+    -- folder said it holds.
+    folder TEXT,
+    library_json TEXT,
+    -- What was last seen there of the list of notebooks.
+    metadata_seen TEXT,
+    last_sync_at INTEGER,
+    position INTEGER NOT NULL DEFAULT 0
+);
+-- What this library knows of each note at each storage.
+CREATE TABLE IF NOT EXISTS sync_state (
+    destination TEXT NOT NULL,
     kind TEXT NOT NULL,
     id TEXT NOT NULL,
     remote_revision INTEGER NOT NULL DEFAULT 0,
@@ -114,8 +146,12 @@ CREATE TABLE IF NOT EXISTS sync_items (
     synced_at INTEGER NOT NULL DEFAULT 0,
     -- What stands for the remote file's content as this library last saw it.
     remote_version TEXT NOT NULL DEFAULT '',
-    PRIMARY KEY(kind, id)
-);
+    -- The revision the note had here when the storage last had it as it was
+    -- here. Another revision now, and the note has changed since; -1 when
+    -- the storage is not known to have it as it is here.
+    local_revision INTEGER NOT NULL DEFAULT -1,
+    PRIMARY KEY(destination, kind, id)
+) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS sync_tombstones (
     kind TEXT NOT NULL,
     id TEXT NOT NULL,
@@ -254,6 +290,7 @@ impl Library {
         // never the schema, so the file stays readable by other programs.
         connection.create_collation(crate::natural::COLLATION, crate::natural::compare)?;
         connection.execute_batch(SCHEMA)?;
+        crate::sync::destination::adopt_single(&connection)?;
         prepare_index(&connection)?;
         ensure_default_notebook(&connection)?;
         let device_id = device_id(&connection)?;

@@ -1,8 +1,10 @@
-//! Native pCloud OAuth callbacks for Android.
+//! Sign-ins that come back to Bever by a link, on Android.
 //!
 //! Android cannot use the desktop loopback listener. pCloud returns to the
 //! `bever://oauth/pcloud` deep link, with implicit-grant credentials in the
-//! URL fragment. Callback URLs and tokens are never logged or emitted.
+//! URL fragment; Google returns to a link of the application's own name,
+//! with a code (`google_auth.rs`). Callback URLs and tokens are never
+//! logged or emitted.
 use bever_core::{
     error::{BeverError, Result as BeverResult},
     Library,
@@ -51,6 +53,21 @@ pub fn register(app: &App) -> Result<(), Box<dyn std::error::Error>> {
 }
 
 fn dispatch(app: AppHandle, url: Url) {
+    if crate::google_auth::is_answer(&url) {
+        let _ = tauri::async_runtime::spawn_blocking(move || {
+            let library = &AppState::of(&app).library;
+            match crate::google_auth::complete(library, &url) {
+                Ok(Some(storage)) => {
+                    let _ = app.emit("bever:storage-added", &storage);
+                }
+                Ok(None) => {}
+                Err(error) => {
+                    let _ = app.emit("bever:storage-error", error.to_string());
+                }
+            }
+        });
+        return;
+    }
     let _ = tauri::async_runtime::spawn_blocking(move || match complete(&app, &url) {
         Ok(Some(status)) => {
             let _ = app.emit("bever:pcloud-status", &status);
@@ -75,5 +92,5 @@ fn complete(app: &AppHandle, url: &Url) -> BeverResult<Option<PCloudStatus>> {
     let parameters = pcloud_callback_parameters(url)?;
     let credentials = parse_loopback_credentials(&parameters, &expected_state)?;
     save_credentials(library, &credentials, None)?;
-    status_for_saved_credentials(library, &credentials, None).map(Some)
+    Ok(Some(status_for_saved_credentials(&credentials, None)))
 }

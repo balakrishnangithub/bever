@@ -4,6 +4,7 @@ pub mod enex;
 pub mod enml;
 pub mod error;
 pub mod evernote_local;
+pub mod gdrive;
 pub mod marks;
 pub mod models;
 pub mod natural;
@@ -18,6 +19,7 @@ pub mod sync;
 pub mod tasks;
 mod utf8;
 pub mod versions;
+pub mod webdav;
 pub mod ydoc;
 
 pub use db::Library;

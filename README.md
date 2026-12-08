@@ -2,11 +2,11 @@
 
 # Bever
 
-Bever is a free, open-source, local-first note application. Notes, attachments, metadata, and the full-text search index live on your device, and there is no application server. It reads and writes the ENEX format, so a library kept in Evernote can be brought along. Optional pCloud synchronization is started by you and uses your own storage.
+Bever is a free, open-source, local-first note application. Notes, attachments, metadata, and the full-text search index live on your device, and there is no application server. It reads and writes the ENEX format, so a library kept in Evernote can be brought along. Optional synchronization is started by you and uses storage of your own: pCloud, Google Drive, or a WebDAV server.
 
 It runs on Windows and Android today. Changes are listed in the [changelog](CHANGELOG.md).
 
-Bever is an independent project. It is not affiliated with, endorsed by, or sponsored by Evernote or pCloud; see [Trademarks and other software](#trademarks-and-other-software).
+Bever is an independent project. It is not affiliated with, endorsed by, or sponsored by Evernote, pCloud or Google; see [Trademarks and other software](#trademarks-and-other-software).
 
 ![The library, the list of notes with their pictures, and a note](docs/screenshots/library.png)
 
@@ -70,8 +70,9 @@ Bever is an independent project. It is not affiliated with, endorsed by, or spon
 
 **Synchronization and privacy**
 
-- Optional pCloud synchronization with revisions, conflict copies, and deletions that reach your other devices.
-- A library is kept in a pCloud folder you choose, so one pCloud account can hold several libraries that never mix: yours and another person's, each in its own folder. A device either starts a new library or joins one that is there.
+- Optional synchronization with storage of your own, with revisions, conflict copies, and deletions that reach your other devices: pCloud, Google Drive, or a server that offers WebDAV, such as Nextcloud, ownCloud, Koofr, or a Synology or QNAP device.
+- A library can be kept in several storages at once. Each holds all of it, so that one that is lost or unreachable takes nothing with it; a device synchronizes with any of them, or with several.
+- A library is kept in a folder you choose, so one account can hold several libraries that never mix: yours and another person's, each in its own folder. A device either starts a new library or joins one that is there.
 - Optional on-device text recognition for PNG, JPEG, and WebP images, done in the background.
 - No account, telemetry, advertising, AI service, or server-side application compute.
 
@@ -80,7 +81,7 @@ Bever is an independent project. It is not affiliated with, endorsed by, or spon
 - **Shell:** Tauri 2
 - **Native core:** Rust, SQLite, `rusqlite`, `quick-xml`
 - **UI:** React, TypeScript, TipTap, Zustand
-- **Cloud adapter:** pCloud's official HTTPS API; access tokens are kept in the operating system credential vault
+- **Storage adapters:** pCloud's official HTTPS API, Google Drive's, and WebDAV; access tokens and passwords are kept in the operating system credential vault
 
 The Rust core does not depend on React or Tauri and can be reused by future Linux, macOS, and iOS shells.
 
@@ -98,7 +99,7 @@ npm ci
 npm run tauri -- dev
 ```
 
-The ordinary web command, `npm run dev`, opens a **non-persistent browser demonstration** with sample notes. Files, ENEX, real attachments, credential storage, and pCloud require the Tauri application.
+The ordinary web command, `npm run dev`, opens a **non-persistent browser demonstration** with sample notes. Files, ENEX, real attachments, credential storage, and synchronization require the Tauri application.
 
 Useful commands:
 
@@ -107,14 +108,14 @@ npm test                 # interface and editor unit tests
 npm run test:core        # Rust tests, including synchronization round trips
 npm run test:ui          # builds the interface and drives it in a browser
 npm run test:native      # drives the built Windows application (see below)
-npm run test:sync        # synchronizes it with a stand-in for pCloud on this computer
+npm run test:sync        # synchronizes it with stand-ins for pCloud, Google Drive and a WebDAV server on this computer
 npm run lint             # TypeScript and Rust lint
 npm run format:check     # formatting checks
 npm run build            # production interface
 npm run tauri -- build   # native desktop release and installers
 ```
 
-`npm run test:native` and `npm run test:sync` start `target/release/bever.exe` with a temporary library, so they never touch the library of an installed Bever, its pCloud sign-in, or pCloud. Build the executable first with `npm run tauri -- build --no-bundle`; the second also needs `cargo build --release -p bever-core --example import_enex`.
+`npm run test:native` and `npm run test:sync` start `target/release/bever.exe` with a temporary library, so they never touch the library of an installed Bever, its sign-ins, or any storage of yours. Build the executable first with `npm run tauri -- build --no-bundle`; the second also needs `cargo build --release -p bever-core --example import_enex`.
 
 ### Android
 
@@ -206,19 +207,44 @@ Search runs entirely against the local SQLite index.
 
 Text that Evernote already recognised is imported and searchable, with the place of each word in the picture. Bever can also read PNG, JPEG, and WebP images on the device, and keeps the words it finds with their places in the same form, so that a search can mark them in the picture. A picture recognised before that was kept is marked as a whole. This happens in the background after an import, an attachment, or a synchronization; it continues after a restart and can be paused under **Settings & sync → Offline image text recognition**. It is on by default on Windows and off by default on Android, where text recognised on another device still arrives through synchronization. The bundled Ocrs models make no network requests and are best suited to printed Latin-alphabet text.
 
-## Optional pCloud synchronization
+## Optional synchronization
+
+Synchronization is with storage of your own, which you add under **Settings & sync**: pCloud, Google Drive, a WebDAV server, or several of them.
+
+### Google Drive
+
+1. Open **Settings & sync → Add Google Drive → Connect Google Drive**. Your browser opens Google's page; choose the account and allow Bever.
+2. Bever asks Google for one permission: to see and change the files and folders that Bever itself makes in your Drive. It cannot see anything else there.
+3. Choose where the library is kept, and **Sync now**, as below. Google shows Bever only the folders Bever made, so a library is started in a folder Bever makes, and is found again from another device that signs in to the same account.
+
+To take the permission back, remove Google Drive in Settings, and remove Bever under **Third-party apps & services** in your Google account.
+
+### WebDAV (Nextcloud, ownCloud, Koofr, Synology, QNAP and others)
+
+1. Open **Settings & sync → Add WebDAV**.
+2. Enter the address of your storage folder at the server, as the server's own instructions for WebDAV give it (for Nextcloud: `https://<server>/remote.php/dav/files/<user>/`), your user name, and your password. Where the account signs in in two steps, make a password for programs at the server (an "app password") and use that.
+3. **Add storage** asks the server, and says at once what is wrong with the address or the password. The address must begin with `https://`; `http://` is taken only for a device on your own network.
+4. Choose where the library is kept, and **Sync now**, as below.
+
+### pCloud
 
 1. Create or open a pCloud OAuth application. The bundled public client identifier is for the application details supplied during development; no client secret is included or needed for implicit token flow.
 2. Add the redirect URIs `http://127.0.0.1:53682/`, for Windows and other desktops, and `bever://oauth/pcloud`, for Android, then **allow implicit grant (token flow)** and save the pCloud application settings. The application registered for the bundled identifier has both.
-3. Open **Settings & sync → Connect with browser**, or use the manual access-token option with the correct Global/Europe API region. A sign-in you have abandoned can be cancelled.
-4. Choose where the library is kept. Connecting asks for it, and **Choose folder…** asks again later:
+3. Open **Settings & sync → Add pCloud → Connect with browser**, or use the manual access-token option with the correct Global/Europe API region. A sign-in you have abandoned can be cancelled.
+4. Choose where the library is kept. Adding a storage asks for it, and **Choose folder…** asks again later:
    - **Start a new library** makes a folder for this library where you say, named `Bever` unless you name it otherwise. Take this for the first device of a library, and for a library that is to stay apart from one already in the account, such as another person's.
-   - **Join an existing library** is for another device of a library that is in pCloud already: open its folder, which says that it holds a library. A library found at `/Bever` is offered first.
+   - **Join an existing library** is for another device of a library that is in the storage already: open its folder, which says that it holds a library. A library found at `/Bever` is offered first.
 5. Choose **Sync now**. Bever creates `items`, `blobs`, `metadata.json` and `library.json` in that folder. The current operation, elapsed and network time, request count, and transferred bytes are visible while it runs.
+
+### Several storages
+
+A library can be kept in more than one storage, by adding another under **Settings & sync**. Each then holds the whole library, and **Sync now** goes to each in turn. A storage that fails is named with the reason, and the others are synchronized all the same. A device can use any of the storages, or several; devices that use two keep them the same and carry changes between devices that use only one. **Remove**, beside a storage, makes the device forget it and its sign-in; nothing is removed there. See [docs/sync.md](docs/sync.md#several-storages).
+
+### Sharing an account
 
 Two people who share one pCloud account each start a library of their own, in two folders (`/Bever` and `/Bever 2`, or any names and places they like), and each connects their other devices to their own folder. Nothing of one library is ever read or written by the devices of the other. **Change…**, beside the folder's name in Settings, moves a device to another folder; a library whose folder was moved or renamed in pCloud is found again by choosing the folder as an existing library, and goes on from where it was. See [docs/sync.md](docs/sync.md#where-a-library-is-kept).
 
-Tokens are kept in the OS credential vault, not the notes database; Android uses Keystore-backed encrypted preferences. The token is sent to pCloud in a request header, never in an address. The remote copy is **not end-to-end encrypted**; pCloud can access the uploaded content.
+Tokens and passwords are kept in the OS credential vault, not the notes database; Android uses Keystore-backed encrypted preferences. They are sent in a request header, never in an address. The remote copy is **not end-to-end encrypted**; whoever runs the storage can access the uploaded content.
 
 Synchronization is started by you, never scheduled. One native worker runs app-wide; its progress remains visible outside Settings. Closing the Windows window during a run hides Bever to the tray until the worker finishes, and Android uses a data-sync foreground service with notification progress when permission allows. Background completion is best-effort: force-stop, reboot, OS process termination, Android 14+ data-sync time limits, and OEM battery policies can interrupt it. An interrupted run leaves both sides consistent, and the next run continues from there.
 
@@ -235,12 +261,12 @@ Every device must run the same Bever version. Do not use synchronization as your
 
 An uninstaller removes the program. Your notes are kept, so that installing again finds them. For a clean uninstall, with nothing left on the device:
 
-- **Windows, either installer:** open **Settings** and choose **Remove all data from this device**, then uninstall. It removes the notes and attachments, the pCloud login, and the interface's preferences, and closes Bever. Nothing is changed in pCloud; notes that were never synchronized or exported are gone for good, which is why the word ERASE has to be typed.
+- **Windows, either installer:** open **Settings** and choose **Remove all data from this device**, then uninstall. It removes the notes and attachments, the sign-ins to your storages, and the interface's preferences, and closes Bever. Nothing is changed in the storages; notes that were never synchronized or exported are gone for good, which is why the word ERASE has to be typed.
 - **Windows, `setup.exe` installer:** its uninstaller has a box, **Delete the application data**. Ticked, it removes the same things, and the folders that held them.
 - **Windows, MSI installer:** it cannot ask, and leaves the data. Remove the data in Settings first.
 - **Android:** uninstalling removes everything. Backup of the application's data to a Google account is switched off, so a reinstall starts empty.
 
-What is where on Windows: the library in `%APPDATA%\io.github.balakrishnangithub.bever`, the WebView's files in `%LOCALAPPDATA%\io.github.balakrishnangithub.bever`, and the pCloud login in Credential Manager as `pcloud.io.github.balakrishnangithub.bever`. After **Remove all data from this device** only the WebView's folder is left, with no notes in it; the `setup.exe` uninstaller removes it when its box is ticked, and it can be deleted by hand.
+What is where on Windows: the library in `%APPDATA%\io.github.balakrishnangithub.bever`, the WebView's files in `%LOCALAPPDATA%\io.github.balakrishnangithub.bever`, and the sign-ins in Credential Manager: pCloud's as `pcloud.io.github.balakrishnangithub.bever`, Google's as `gdrive.io.github.balakrishnangithub.bever`, and the password of each WebDAV storage as `webdav-<letters>.io.github.balakrishnangithub.bever`. After **Remove all data from this device** only the WebView's folder is left, with no notes in it; the `setup.exe` uninstaller removes it when its box is ticked, and it can be deleted by hand.
 
 ## Data and portability
 
@@ -258,6 +284,7 @@ Automated tests cover the following. None of them needs a network connection or 
 Before a release these are also checked on Windows:
 
 - Private exports (of 2 to 705 notes and up to 922 MiB) are imported, exported, and imported again; note text, metadata, tags, and attachment hashes must match. The files are not added to source control.
+- Libraries are synchronized with two storages at once in tests of the core, and in the built Windows application with stand-ins for pCloud, Google Drive and a WebDAV server.
 - Temporary libraries are synchronized through a real pCloud account in a folder made for the test, including a run that is cut off halfway and joined by a second device, and two libraries kept side by side in folders of their own.
 - The built Windows application is driven through its own window, with an empty library and with an imported one.
 
@@ -278,9 +305,9 @@ The Android build is compiled and packaged for each release. Its file pickers, o
 
 ## Trademarks and other software
 
-Bever is an independent, non-commercial open-source project. It is not affiliated with, endorsed by, sponsored by, or connected to Evernote Corporation, Bending Spoons, or pCloud AG.
+Bever is an independent, non-commercial open-source project. It is not affiliated with, endorsed by, sponsored by, or connected to Evernote Corporation, Bending Spoons, pCloud AG, or Google LLC.
 
-“Evernote” and “Skitch” are trademarks of their owner, and “pCloud” is a trademark of pCloud AG. They are named here only to say what Bever can read, write, and connect to. Bever's name, icon, and appearance are its own, and none of Evernote's logos, artwork, or program code is part of it.
+“Evernote” and “Skitch” are trademarks of their owner, “pCloud” is a trademark of pCloud AG, and “Google Drive” is a trademark of Google LLC. They are named here only to say what Bever can read, write, and connect to. Bever's name, icon, and appearance are its own, and none of Evernote's logos, artwork, or program code is part of it.
 
 Reading Evernote's files is done for interoperability: so that people can take the notes they wrote to another program. ENEX is the export format Evernote documents and offers for that purpose. The import from the Evernote application reads, on your own computer, the copy of your own notes that the application keeps there; it does not sign in to Evernote, use its service or its keys, or get around any protection, and it changes nothing. How the files are read was worked out by looking at such files, not at Evernote's program. Whether you may use it is between you and the terms you accepted from Evernote; if in doubt, use the ENEX export.
 

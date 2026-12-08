@@ -39,12 +39,20 @@ try {
   ).toBeVisible();
   await page.getByRole('button', { name: 'Settings & sync' }).click();
   await expect(page.getByRole('dialog', { name: 'Settings' })).toBeVisible();
-  await expect(page.getByRole('heading', { name: 'Optional pCloud sync' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Optional synchronization' })).toBeVisible();
+  // With no storage yet, the two that can be added are offered, and pCloud's
+  // sign-in is there without being asked for.
+  await expect(page.getByRole('button', { name: 'Add pCloud' })).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByRole('button', { name: 'Add Google Drive' })).toHaveAttribute(
+    'aria-pressed',
+    'false',
+  );
+  await expect(page.getByRole('button', { name: 'Add WebDAV' })).toHaveAttribute('aria-pressed', 'false');
   await expect(page.getByRole('button', { name: 'Connect with browser' })).toBeDisabled();
   await expect(page.getByRole('button', { name: 'Sync now', exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Sync now', exact: true })).toBeInViewport();
   await expect(page.getByRole('button', { name: 'Sync now', exact: true })).toBeDisabled();
-  await expect(page.getByText('Connect pCloud to enable sync.', { exact: true })).toBeVisible();
+  await expect(page.getByText('Add a storage to enable sync.', { exact: true })).toBeVisible();
   await page.screenshot({ path: 'test-results/bever-settings.png', fullPage: true });
   await page.getByLabel('Appearance').selectOption('dark');
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
@@ -2482,7 +2490,7 @@ try {
     const syncNow = settings.getByRole('button', { name: 'Sync now', exact: true });
     await expect(syncNow).toBeDisabled();
     await expect(settings.locator('.sync-folder-unsettled')).toContainText(
-      'One pCloud account can hold several libraries, each in its own folder.',
+      'One storage can hold several libraries, each in its own folder.',
     );
     await press(settings.getByRole('button', { name: 'Choose folder…' }));
     const chooser = choosing.getByRole('dialog', { name: 'Folder in pCloud' });
@@ -2571,6 +2579,104 @@ try {
     await press(asking.getByRole('button', { name: 'Join library' }));
     await expect(chooser).toHaveCount(0);
     await expect(settings.locator('.sync-folder-line')).toContainText('Kept in the pCloud folder /Bever');
+
+    // A second storage. A library can be kept in several, each holding all
+    // of it; one is added, given a folder, and removed again.
+    const storages = settings.locator('.storage');
+    await expect(storages).toHaveCount(1);
+    await expect(storages.first()).toContainText('pCloud · someone@example.com · api.pcloud.com');
+    // pCloud is one of them, and is not offered again.
+    await expect(settings.getByRole('button', { name: 'Add pCloud' })).toHaveCount(0);
+    await press(settings.getByRole('button', { name: 'Add WebDAV' }));
+    const adding = settings.getByRole('form', { name: 'Add a WebDAV storage' });
+    const add = adding.getByRole('button', { name: 'Add storage' });
+    await expect(add).toBeDisabled();
+    // An address that would send the password unprotected is refused in words,
+    await adding.getByLabel('Address').fill('http://cloud.example.com/dav/');
+    await adding.getByLabel('User name').fill('me');
+    await adding.getByLabel('Password').fill('wrong');
+    await press(add);
+    await expect(settings.getByRole('alert')).toContainText('would send the password unprotected');
+    // and so is a password the server does not take; the form stays as it was.
+    await adding.getByLabel('Address').fill('https://cloud.example.com/remote.php/dav/files/me/');
+    await press(add);
+    await expect(settings.getByRole('alert')).toContainText('did not take the user name or the password');
+    await expect(adding.getByLabel('User name')).toHaveValue('me');
+    await expect(storages).toHaveCount(1);
+    await choosing.screenshot({
+      path: `test-results/bever-storage-add-${phone ? 'mobile' : 'desktop'}.png`,
+    });
+    await adding.getByLabel('Password').fill('secret');
+    await press(add);
+    // Added, it is asked at once where the library is kept in it.
+    const second = choosing.getByRole('dialog', { name: 'Folder in cloud.example.com' });
+    await expect(second.getByRole('radio', { name: /Start a new library/ })).toBeChecked();
+    await expect(second.getByLabel('Name of the new folder')).toHaveValue('Bever');
+    await press(second.getByRole('button', { name: 'Close folder chooser' }));
+    await expect(storages).toHaveCount(2);
+    await expect(storages.nth(1)).toContainText('cloud.example.com · me');
+    await expect(storages.nth(1).locator('.sync-folder-unsettled')).toContainText(
+      'Choose where this library is kept in cloud.example.com',
+    );
+    // What was typed for a password is not kept where it was typed.
+    await expect(adding).toHaveCount(0);
+    await press(storages.nth(1).getByRole('button', { name: 'Choose folder…' }));
+    await press(second.getByRole('button', { name: 'Start library here' }));
+    await expect(second).toHaveCount(0);
+    await expect(storages.nth(1).locator('.sync-folder-line')).toContainText(
+      'Kept in the cloud.example.com folder /Bever',
+    );
+    await expect(syncNow).toHaveAttribute('title', 'Synchronize with pCloud and cloud.example.com now');
+    await expect(settings.getByText('Each then holds all of it')).toBeVisible();
+    // The run it was with is said of each run once there is more than one storage.
+    await expect(settings.locator('.sync-runs li').first()).toContainText('· pCloud');
+    await storages.nth(1).scrollIntoViewIfNeeded();
+    await checkFullyInViewport(choosing, storages.nth(1).getByRole('button', { name: 'Remove' }));
+    await choosing.screenshot({
+      path: `test-results/bever-storages-${phone ? 'mobile' : 'desktop'}.png`,
+    });
+    expect(
+      await choosing.evaluate(
+        () => document.documentElement.scrollWidth > document.documentElement.clientWidth,
+      ),
+    ).toBe(false);
+    // Removing asks first, and says that nothing is removed there.
+    await press(storages.nth(1).getByRole('button', { name: 'Remove' }));
+    const removing = choosing.getByRole('dialog', { name: 'Stop synchronizing with cloud.example.com?' });
+    await expect(removing).toContainText('Nothing is removed there');
+    await press(removing.locator('.dialog-actions').getByRole('button', { name: 'Cancel' }));
+    await expect(storages).toHaveCount(2);
+    await press(storages.nth(1).getByRole('button', { name: 'Remove' }));
+    await press(removing.getByRole('button', { name: 'Remove' }));
+    await expect(storages).toHaveCount(1);
+    await expect(settings.getByRole('status').filter({ hasText: 'no longer synchronized' })).toContainText(
+      'What is there was left as it is.',
+    );
+    await expect(syncNow).toHaveAttribute('title', 'Synchronize with pCloud now');
+
+    // Google Drive is signed in to in the browser. What Google is asked for
+    // is said before, and what that means for its folders when one is chosen.
+    await press(settings.getByRole('button', { name: 'Add Google Drive' }));
+    await expect(settings.getByText('cannot see anything else that is there')).toBeVisible();
+    await press(settings.getByRole('button', { name: 'Connect Google Drive' }));
+    const inDrive = choosing.getByRole('dialog', { name: 'Folder in Google Drive' });
+    await expect(inDrive.locator('.sync-folder-note')).toContainText(
+      'Google shows Bever the folders that Bever made, and no others.',
+    );
+    await expect(inDrive.getByRole('radio', { name: /Start a new library/ })).toBeChecked();
+    await choosing.screenshot({
+      path: `test-results/bever-storage-google-${phone ? 'mobile' : 'desktop'}.png`,
+    });
+    await press(inDrive.getByRole('button', { name: 'Start library here' }));
+    await expect(inDrive).toHaveCount(0);
+    await expect(storages).toHaveCount(2);
+    await expect(storages.nth(1)).toContainText('Google Drive · someone@gmail.com');
+    await expect(storages.nth(1).locator('.sync-folder-line')).toContainText(
+      'Kept in the Google Drive folder /Bever',
+    );
+    // It is one of the storages now, and is not offered again.
+    await expect(settings.getByRole('button', { name: 'Add Google Drive' })).toHaveCount(0);
+    await expect(syncNow).toHaveAttribute('title', 'Synchronize with pCloud and Google Drive now');
     await context.close();
   }
 
@@ -2698,7 +2804,7 @@ try {
   await removeAll.click();
   const eraseDialog = erasing.getByRole('dialog', { name: 'Remove all data from this device?' });
   await expect(eraseDialog).toContainText('It cannot be undone.');
-  await expect(eraseDialog).toContainText('stay in pCloud');
+  await expect(eraseDialog).toContainText('stay in the storage they were synchronized with');
   await erasing.screenshot({ path: 'test-results/bever-erase-dialog.png', fullPage: true });
   const confirmErase = eraseDialog.getByRole('button', { name: 'Remove everything' });
   // Nothing typed, or the wrong thing typed, removes nothing.

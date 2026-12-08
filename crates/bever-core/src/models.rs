@@ -350,6 +350,50 @@ pub struct SyncReport {
     pub throttled: u64,
 }
 
+impl SyncReport {
+    /// Adds what a run with another storage did, for a report of all the
+    /// runs that were made together. What was held back there is said to
+    /// have been held back at `storage`, when that is given.
+    pub fn absorb(&mut self, other: SyncReport, storage: Option<&str>) {
+        // Taken apart by name, so that a number added to a report later
+        // cannot be left out here unnoticed.
+        let SyncReport {
+            pushed,
+            pulled,
+            conflicts,
+            blobs_uploaded,
+            blobs_downloaded,
+            synced_at,
+            duration_ms,
+            network_ms,
+            remote_requests,
+            bytes_uploaded,
+            bytes_downloaded,
+            warnings,
+            retries,
+            throttled,
+        } = other;
+        self.pushed += pushed;
+        self.pulled += pulled;
+        self.conflicts += conflicts;
+        self.blobs_uploaded += blobs_uploaded;
+        self.blobs_downloaded += blobs_downloaded;
+        self.synced_at = self.synced_at.max(synced_at);
+        self.duration_ms += duration_ms;
+        self.network_ms += network_ms;
+        self.remote_requests += remote_requests;
+        self.bytes_uploaded += bytes_uploaded;
+        self.bytes_downloaded += bytes_downloaded;
+        self.warnings
+            .extend(warnings.into_iter().map(|warning| match storage {
+                Some(storage) => format!("{storage}: {warning}"),
+                None => warning,
+            }));
+        self.retries += retries;
+        self.throttled += throttled;
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SyncProgress {

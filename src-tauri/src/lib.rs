@@ -12,10 +12,12 @@ mod credentials;
 mod erase;
 mod evernote;
 mod files;
+mod google_auth;
 mod ocr_worker;
 mod pcloud_auth;
 mod protocol;
 mod startup;
+mod storage;
 mod sync_controller;
 mod sync_folder;
 mod sync_platform;
@@ -26,8 +28,8 @@ use std::sync::{atomic::AtomicBool, Arc};
 
 use bever_core::{
     error::{BeverError, Result as BeverResult},
-    models::SyncProgress,
-    sync::{sync_with_remote, Cancel, RemoteStore, SyncOptions, SyncRun},
+    models::{SyncProgress, SyncReport},
+    sync::{sync_with_remote, Cancel, SyncOptions, SyncRun},
     Library,
 };
 use files::ImportState;
@@ -85,11 +87,92 @@ where
         .map_err(|error| error.to_string())
 }
 
-/// What this library synchronizes with, stopped by `cancel`. pCloud is the
-/// one storage service there is; another would be chosen here, and nothing
-/// else about a run would differ.
-pub(crate) fn remote_store(library: &Library, cancel: Cancel) -> BeverResult<Box<dyn RemoteStore>> {
-    Ok(Box::new(pcloud_auth::client(library)?.stopped_by(cancel)))
+/// A storage a run goes to, and the folder the library is kept in there.
+struct Target {
+    id: String,
+    label: String,
+    folder: String,
+}
+
+/// The storages a run goes to: those whose sign-in is on this device and
+/// whose folder is settled, in the order they were added. That there is
+/// none is said in words, with what is missing.
+fn sync_targets(library: &Library) -> BeverResult<Vec<Target>> {
+    let storages = storage::storages_inner(library)?;
+    let targets = storages
+        .iter()
+        .filter(|storage| storage.connected)
+        .filter_map(|storage| {
+            Some(Target {
+                id: storage.id.clone(),
+                label: storage.label.clone(),
+                folder: storage.folder.clone()?,
+            })
+        })
+        .collect::<Vec<_>>();
+    if !targets.is_empty() {
+        return Ok(targets);
+    }
+    Err(BeverError::Invalid(
+        if storages.iter().any(|storage| storage.connected) {
+            "choose first where this library is kept: a new folder, or the folder of a library that is there already"
+        } else if storages.is_empty() {
+            "connect a storage before synchronizing"
+        } else {
+            "the sign-in for the storage is not on this device; connect it again in Settings"
+        }
+        .into(),
+    ))
+}
+
+/// Synchronizes with each storage in turn. One that fails does not keep
+/// the others from being synchronized; stopping stops them all.
+fn run_targets(
+    library: &Library,
+    targets: &[Target],
+    cancel: &Cancel,
+    mut seen: impl FnMut(SyncProgress),
+) -> RunEnd {
+    let several = targets.len() > 1;
+    let mut done = SyncReport::default();
+    let mut failed = Vec::new();
+    for target in targets {
+        if cancel.is_cancelled() {
+            return RunEnd::Stopped;
+        }
+        let options = SyncOptions {
+            destination: target.id.clone(),
+            remote_root: target.folder.clone(),
+            cancel: cancel.clone(),
+        };
+        let result =
+            storage::remote_store(library, &target.id, cancel.clone()).and_then(|remote| {
+                sync_with_remote(library, &*remote, &options, |mut progress: SyncProgress| {
+                    if several {
+                        progress.message = format!("{}: {}", target.label, progress.message);
+                    }
+                    seen(progress);
+                })
+            });
+        match result {
+            Ok(report) => done.absorb(report, several.then_some(target.label.as_str())),
+            Err(BeverError::Cancelled) => return RunEnd::Stopped,
+            Err(error) if several => failed.push(format!("{}: {error}", target.label)),
+            Err(error) => failed.push(error.to_string()),
+        }
+    }
+    if failed.is_empty() {
+        return RunEnd::Complete(done);
+    }
+    let mut message = failed.join(" ");
+    if failed.len() < targets.len() {
+        message.push_str(if targets.len() - failed.len() == 1 {
+            " The other storage was synchronized."
+        } else {
+            " The other storages were synchronized."
+        });
+    }
+    RunEnd::Failed(message)
 }
 
 fn publish_sync_status(app: &AppHandle, status: &SyncStatus) {
@@ -214,21 +297,13 @@ async fn sync_history(app: AppHandle) -> Result<Vec<SyncRun>, String> {
 
 #[tauri::command]
 async fn sync_now(app: AppHandle) -> Result<SyncStatus, String> {
-    // Check the sign-in and the folder before reserving a run, so that a
-    // missing one is reported at once. A run that is already going needs no
-    // check.
+    // Check the sign-ins and the folders before reserving a run, so that
+    // a missing one is reported at once. A run that is already going needs
+    // no check.
     if AppState::of(&app).sync.is_running() {
         return Ok(AppState::of(&app).sync.status());
     }
-    let remote_root = blocking(&app, |_, state| {
-        remote_store(&state.library, Cancel::new())?;
-        state.library.sync_folder()?.ok_or_else(|| {
-            BeverError::Invalid(
-                "choose first where this library is kept: a new folder, or the folder of a library that is there already".into(),
-            )
-        })
-    })
-    .await?;
+    let targets = blocking(&app, |_, state| sync_targets(&state.library)).await?;
     let state = AppState::of(&app);
     let Some((run_id, cancel)) = state.sync.begin() else {
         // Another caller won the race; report the run that is in progress.
@@ -252,24 +327,13 @@ async fn sync_now(app: AppHandle) -> Result<SyncStatus, String> {
     tauri::async_runtime::spawn_blocking(move || {
         // For as long as the run goes, and no longer.
         let _awake = awake::Awake::hold();
-        let options = SyncOptions {
-            remote_root,
-            cancel: cancel.clone(),
-        };
-        let result = remote_store(&library, cancel).and_then(|remote| {
-            sync_with_remote(&library, &*remote, &options, |progress: SyncProgress| {
-                let state = AppState::of(&worker_app);
-                state.platform.progress(&progress);
-                if let Some(status) = state.sync.update(run_id, progress) {
-                    publish_sync_status(&worker_app, &status);
-                }
-            })
+        let end = run_targets(&library, &targets, &cancel, |progress| {
+            let state = AppState::of(&worker_app);
+            state.platform.progress(&progress);
+            if let Some(status) = state.sync.update(run_id, progress) {
+                publish_sync_status(&worker_app, &status);
+            }
         });
-        let end = match result {
-            Ok(report) => RunEnd::Complete(report),
-            Err(BeverError::Cancelled) => RunEnd::Stopped,
-            Err(error) => RunEnd::Failed(error.to_string()),
-        };
         finish_sync_run(&worker_app, run_id, end);
     });
     Ok(state.sync.status())
@@ -471,7 +535,11 @@ pub fn run() {
             pcloud_auth::connect_pcloud,
             pcloud_auth::cancel_pcloud_connect,
             pcloud_auth::connect_pcloud_token,
-            pcloud_auth::disconnect_pcloud,
+            google_auth::connect_google_drive,
+            google_auth::cancel_google_connect,
+            storage::storages,
+            storage::add_webdav_storage,
+            storage::remove_storage,
             erase::erase_local_data,
             evernote::evernote_local_overview,
             evernote::import_evernote_local,

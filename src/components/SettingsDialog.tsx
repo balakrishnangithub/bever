@@ -2,8 +2,6 @@ import { listen } from '@tauri-apps/api/event';
 import {
   Check,
   Cloud,
-  CloudCheck,
-  Folder,
   HardDrive,
   ImageOff,
   Lock,
@@ -20,8 +18,9 @@ import { dialogs } from '../lib/dialogs';
 import { describeRetries, describeRun, formatBytes, formatDuration } from '../lib/syncProgress';
 import { message, useLibraryStore } from '../store/useLibraryStore';
 import { useSyncStore } from '../store/useSyncStore';
-import type { PCloudStatus } from '../types';
+import type { PCloudStatus, StorageStatus } from '../types';
 import { SyncFolderDialog } from './SyncFolderDialog';
+import { SyncStorages } from './SyncStorages';
 
 export function SettingsDialog({
   theme,
@@ -47,15 +46,18 @@ export function SettingsDialog({
   const openReadOnly = useLibraryStore((state) => state.openReadOnly);
   const setOpenReadOnly = useLibraryStore((state) => state.setOpenReadOnly);
   const appInfo = useLibraryStore((state) => state.appInfo);
-  const [status, setStatus] = useState<PCloudStatus | null>(null);
+  const [storages, setStorages] = useState<StorageStatus[] | null>(null);
+  const [pcloud, setPcloud] = useState<PCloudStatus | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [notice, setNotice] = useState<{ text: string; error: boolean } | null>(null);
   const [now, setNow] = useState(() => Date.now());
-  const [manualOpen, setManualOpen] = useState(false);
   const [eraseState, setEraseState] = useState<{ done: boolean; error: string | null } | null>(null);
-  const [token, setToken] = useState('');
-  const [hostname, setHostname] = useState('api.pcloud.com');
-  const [folderOpen, setFolderOpen] = useState(false);
+  // The storage whose folder is being chosen.
+  const [folderFor, setFolderFor] = useState<string | null>(null);
+  const choosing = storages?.find((storage) => storage.id === folderFor && storage.connected);
+  // The storages a run would go to.
+  const ready = storages?.filter((storage) => storage.connected && storage.folder) ?? [];
+  const labelOf = (id: string) => storages?.find((storage) => storage.id === id)?.label;
   const syncRunning = syncStarting || Boolean(syncStatus?.running);
   const syncStopping = Boolean(syncStatus?.stopping);
   const syncProgress = syncStatus?.progress ?? null;
@@ -64,35 +66,72 @@ export function SettingsDialog({
   // otherwise when it is asked for.
   const [runsOpen, setRunsOpen] = useState<boolean | null>(null);
   const latestRun = runs[0] ? describeRun(runs[0], syncRunning) : null;
-  // On desktop the command waits for the browser; on Android the app is
-  // reopened by a link, so the waiting state comes from the stored status.
-  const connecting = busy === 'connect' || Boolean(status?.authorizationPending);
 
   useEffect(() => {
     void useSyncStore.getState().refresh();
-    void api
-      .pcloudStatus()
-      .then(setStatus)
-      .catch((error: unknown) => setNotice({ text: message(error), error: true }));
+    void Promise.all([api.storages(), api.pcloudStatus()])
+      .then(([found, status]) => {
+        setStorages(found);
+        setPcloud(status);
+      })
+      .catch((error: unknown) => {
+        setStorages([]);
+        setNotice({ text: message(error), error: true });
+      });
   }, []);
+
+  // A run tells each storage when it was last synchronized with.
+  const runId = syncStatus?.runId;
+  const running = syncStatus?.running;
+  useEffect(() => {
+    if (runId === undefined || running) return;
+    void api
+      .storages()
+      .then(setStorages)
+      .catch(() => undefined);
+  }, [runId, running]);
 
   useEffect(() => {
     if (!isNative) return;
     let active = true;
     const subscriptions = [
+      // Android comes back from the browser by a link, and says so here.
       listen<PCloudStatus>('bever:pcloud-status', (event) => {
         if (!active) return;
-        setStatus(event.payload);
-        setToken('');
-        setManualOpen(false);
+        setPcloud(event.payload);
         setNotice(null);
-        // Connected, and nowhere to synchronize with yet: that is asked next.
-        if (event.payload.connected && !event.payload.folder) setFolderOpen(true);
+        void api
+          .storages()
+          .then((found) => {
+            if (!active) return;
+            setStorages(found);
+            // Connected, and nowhere to synchronize with yet: that is asked next.
+            const added = found.find((storage) => storage.service === 'pcloud');
+            if (added?.connected && !added.folder) setFolderFor(added.id);
+          })
+          .catch(() => undefined);
       }),
       listen<string>('bever:pcloud-error', (event) => {
         if (!active) return;
-        setStatus((current) => current && { ...current, authorizationPending: false });
+        setPcloud((current) => current && { ...current, authorizationPending: false });
         setNotice({ text: message(event.payload), error: true });
+      }),
+      // A sign-in that came back by a link, as Google's does on Android.
+      listen<StorageStatus>('bever:storage-added', (event) => {
+        if (!active) return;
+        setNotice(null);
+        void api
+          .storages()
+          .then((found) => {
+            if (!active) return;
+            setStorages(found);
+            // Added, and nowhere to synchronize with yet: that is asked next.
+            if (!event.payload.folder) setFolderFor(event.payload.id);
+          })
+          .catch(() => undefined);
+      }),
+      listen<string>('bever:storage-error', (event) => {
+        if (active) setNotice({ text: message(event.payload), error: true });
       }),
     ];
     return () => {
@@ -109,37 +148,6 @@ export function SettingsDialog({
     return () => window.clearInterval(timer);
   }, [syncRunning]);
 
-  const run = async (action: string, operation: () => Promise<PCloudStatus>) => {
-    setBusy(action);
-    setNotice(null);
-    try {
-      const result = await operation();
-      setStatus(result);
-      setToken('');
-      setManualOpen(false);
-      if (result.connected && !result.folder) setFolderOpen(true);
-      if (action === 'connect' && result.authorizationPending) {
-        setNotice({
-          text: 'Approve Bever in your browser. Android returns to the app automatically.',
-          error: false,
-        });
-      }
-    } catch (error) {
-      const text = message(error);
-      // Cancelling is the user's own doing, not a failure to report.
-      if (!/cancelled/i.test(text)) setNotice({ text, error: true });
-    } finally {
-      setBusy(null);
-    }
-  };
-  const cancelConnect = () => {
-    void api
-      .cancelPcloudConnect()
-      .then(setStatus)
-      .catch(() => undefined);
-    setNotice(null);
-  };
-
   // Everything Bever keeps on this device goes, so that an uninstall
   // leaves nothing behind. The word has to be typed: nothing brings it back.
   const erase = async () => {
@@ -149,11 +157,11 @@ export function SettingsDialog({
         <>
           <p>
             This removes every note, attachment, and setting that Bever keeps on this device, and forgets the
-            pCloud login. It cannot be undone.
+            sign-ins to its storages. It cannot be undone.
           </p>
           <p>
-            Notes that were synchronized stay in pCloud. Notes that were not are lost: export them first if
-            you want to keep them.
+            Notes that were synchronized stay in the storage they were synchronized with. Notes that were not
+            are lost: export them first if you want to keep them.
           </p>
           <p>Bever closes when it is done, and can then be uninstalled.</p>
         </>
@@ -201,30 +209,22 @@ export function SettingsDialog({
             <section className="settings-card">
               <Cloud />
               <div className="sync-settings">
-                <h3>Optional pCloud sync</h3>
+                <h3>Optional synchronization</h3>
                 <p>
-                  Synchronize notes and attachments directly with your pCloud storage. HTTPS protects data in
-                  transit; Bever does not encrypt the remote copy.
+                  Synchronize notes and attachments directly with storage of your own: pCloud, Google Drive,
+                  or a server that offers WebDAV, such as Nextcloud. HTTPS protects data in transit; Bever
+                  does not encrypt the remote copy.
                 </p>
-                {!status?.connected && (
-                  <span className="settings-pending">
-                    {status === null
-                      ? 'Checking pCloud connection…'
-                      : connecting
-                        ? 'Waiting for you to approve Bever in your browser…'
-                        : 'Connect pCloud to enable sync.'}
-                  </span>
-                )}
                 <div className="settings-buttons sync-primary-actions">
                   <button
                     className="primary-action"
-                    disabled={!status?.connected || !status.folder || busy !== null || syncRunning}
+                    disabled={ready.length === 0 || busy !== null || syncRunning}
                     title={
-                      !status?.connected
-                        ? 'Connect pCloud to enable sync'
-                        : status.folder
-                          ? 'Synchronize with pCloud now'
-                          : 'Choose where this library is kept in pCloud first'
+                      ready.length > 0
+                        ? `Synchronize with ${ready.map((storage) => storage.label).join(' and ')} now`
+                        : storages?.some((storage) => storage.connected)
+                          ? 'Choose where this library is kept first'
+                          : 'Add a storage to enable sync'
                     }
                     onClick={() => void startSync()}
                   >
@@ -241,15 +241,6 @@ export function SettingsDialog({
                       {syncStopping ? 'Stopping…' : 'Stop'}
                     </button>
                   )}
-                  {status?.connected && (
-                    <button
-                      className="secondary-action"
-                      disabled={busy !== null || syncRunning}
-                      onClick={() => void run('disconnect', api.disconnectPcloud)}
-                    >
-                      Disconnect
-                    </button>
-                  )}
                 </div>
                 <span className="settings-pending">
                   Sync runs when you start it, one run at a time, and keeps going if you close Settings. On
@@ -257,137 +248,19 @@ export function SettingsDialog({
                   to sleep meanwhile; on Android, a notification shows its progress. Stop ends a run, and so
                   does Quit in the tray: what was transferred is kept, and the next run goes on from there.
                 </span>
-                {status?.connected ? (
-                  <>
-                    <span className="setting-ok">
-                      <CloudCheck />
-                      Connected{status.email ? ` as ${status.email}` : ''} · {status.hostname}
-                    </span>
-                    {status.folder ? (
-                      <span className="setting-ok sync-folder-line">
-                        <Folder />
-                        Kept in the pCloud folder <code>{status.folder}</code>
-                        <button
-                          className="text-button"
-                          disabled={busy !== null || syncRunning}
-                          title={
-                            syncRunning
-                              ? 'Stop the synchronization first, or wait until it has finished'
-                              : 'Keep this library in another folder, or join another library'
-                          }
-                          onClick={() => setFolderOpen(true)}
-                        >
-                          Change…
-                        </button>
-                      </span>
-                    ) : (
-                      <div className="sync-folder-unsettled">
-                        <p>
-                          Choose where this library is kept in pCloud before the first synchronization: a
-                          folder of its own, or the folder of a library that is there already. One pCloud
-                          account can hold several libraries, each in its own folder.
-                        </p>
-                        <button
-                          className="primary-action"
-                          disabled={busy !== null}
-                          onClick={() => setFolderOpen(true)}
-                        >
-                          <Folder />
-                          Choose folder…
-                        </button>
-                      </div>
-                    )}
-                    {status.lastSyncAt && (
-                      <span className="settings-pending">
-                        Last synchronized {new Date(status.lastSyncAt).toLocaleString()}
-                      </span>
-                    )}
-                  </>
-                ) : (
-                  <>
-                    <div className="oauth-note">
-                      <p>One-time pCloud app setup:</p>
-                      <ol className="oauth-steps">
-                        <li>
-                          Set <strong>Allow implicit grant</strong> to <strong>Allow</strong>, then click{' '}
-                          <strong>Save changes</strong>.
-                        </li>
-                        {!isAndroid && (
-                          <li>
-                            Keep the redirect URI exactly <code>http://127.0.0.1:53682/</code>.
-                          </li>
-                        )}
-                        <li>
-                          Connect below and approve in the browser. pCloud returns the token and region
-                          automatically.
-                        </li>
-                      </ol>
-                    </div>
-                    <div className="settings-buttons">
-                      {connecting ? (
-                        <button className="secondary-action" onClick={cancelConnect}>
-                          Cancel
-                        </button>
-                      ) : (
-                        <button
-                          className="primary-action"
-                          disabled={!isNative || busy !== null}
-                          onClick={() => void run('connect', api.connectPcloud)}
-                        >
-                          Connect with browser
-                        </button>
-                      )}
-                      <button
-                        className="secondary-action"
-                        disabled={!isNative || busy !== null}
-                        onClick={() => setManualOpen((value) => !value)}
-                      >
-                        Use access token
-                      </button>
-                    </div>
-                    {manualOpen && (
-                      <form
-                        className="token-form"
-                        onSubmit={(event) => {
-                          event.preventDefault();
-                          void run('token', () => api.connectPcloudToken(token, hostname));
-                        }}
-                      >
-                        <label>
-                          pCloud region
-                          <select value={hostname} onChange={(event) => setHostname(event.target.value)}>
-                            <option value="api.pcloud.com">Global (api.pcloud.com)</option>
-                            <option value="eapi.pcloud.com">Europe (eapi.pcloud.com)</option>
-                          </select>
-                        </label>
-                        <p className="settings-pending">
-                          Fallback for a token pCloud already issued to you. Bever does not create tokens;
-                          browser connection is the recommended way to obtain one securely.
-                        </p>
-                        <label>
-                          Access token
-                          <input
-                            required
-                            type="password"
-                            autoComplete="off"
-                            value={token}
-                            onChange={(event) => setToken(event.target.value)}
-                            placeholder="Token is stored in your system credential vault"
-                          />
-                        </label>
-                        <button
-                          className="primary-action"
-                          type="submit"
-                          disabled={!token.trim() || busy !== null}
-                        >
-                          {busy === 'token' ? 'Connecting…' : 'Connect token'}
-                        </button>
-                      </form>
-                    )}
-                  </>
-                )}
+                <SyncStorages
+                  storages={storages}
+                  pcloud={pcloud}
+                  syncRunning={syncRunning}
+                  busy={busy}
+                  onBusy={setBusy}
+                  onStorages={setStorages}
+                  onPcloud={setPcloud}
+                  onChooseFolder={setFolderFor}
+                  onNotice={setNotice}
+                />
                 {!isNative && (
-                  <span className="settings-pending">pCloud connection is available in the native app.</span>
+                  <span className="settings-pending">Storages are connected in the native app.</span>
                 )}
                 {syncRunning && (
                   <div className="sync-progress" role="status" aria-live="polite">
@@ -487,7 +360,12 @@ export function SettingsDialog({
                         const told = index === 0 ? latestRun : describeRun(run, false);
                         return (
                           <li key={run.startedAt} className={told.trouble ? 'trouble' : undefined}>
-                            <strong>{new Date(run.startedAt).toLocaleString()}</strong>
+                            <strong>
+                              {new Date(run.startedAt).toLocaleString()}
+                              {storages && storages.length > 1 && labelOf(run.destination)
+                                ? ` · ${labelOf(run.destination)}`
+                                : ''}
+                            </strong>
                             <span>
                               {told.headline}
                               {told.reason && `: ${message(told.reason)}`}
@@ -596,14 +474,15 @@ export function SettingsDialog({
                 <h3>Remove Bever’s data from this device</h3>
                 {isAndroid ? (
                   <p>
-                    Uninstalling Bever removes its notes, attachments, settings, and pCloud login from this
-                    device. Nothing changes in pCloud.
+                    Uninstalling Bever removes its notes, attachments, settings, and the sign-ins to its
+                    storages from this device. Nothing changes in the storages.
                   </p>
                 ) : (
                   <>
                     <p>
                       For a clean uninstall. An uninstaller removes the program and can leave your notes and
-                      the pCloud login behind. This removes them from this device; nothing changes in pCloud.
+                      the sign-ins to your storages behind. This removes them from this device; nothing
+                      changes in the storages.
                     </p>
                     <div className="settings-buttons">
                       <button
@@ -645,23 +524,31 @@ export function SettingsDialog({
               <p className="settings-version">
                 Bever {appInfo.version} · free and open source under GPL-3.0-or-later
                 <br />
-                An independent project, not affiliated with Evernote or pCloud, whose names are their owners’
-                trademarks.
+                An independent project, not affiliated with Evernote, pCloud or Google, whose names are their
+                owners’ trademarks.
               </p>
             )}
           </div>
         </section>
       </div>
-      {folderOpen && status?.connected && (
+      {choosing && (
         <SyncFolderDialog
-          storage="pCloud"
-          current={status.folder}
-          onClose={() => setFolderOpen(false)}
-          onChosen={(chosen) => {
-            setStatus(chosen);
-            setFolderOpen(false);
+          key={choosing.id}
+          storageId={choosing.id}
+          storage={choosing.label}
+          note={
+            choosing.service === 'gdrive'
+              ? 'Google shows Bever the folders that Bever made, and no others. A library is found here when Bever put it here, from this device or another.'
+              : undefined
+          }
+          current={choosing.folder}
+          onClose={() => setFolderFor(null)}
+          onChosen={(now) => {
+            setStorages(now);
+            setFolderFor(null);
+            const folder = now.find((storage) => storage.id === choosing.id)?.folder ?? '';
             setNotice({
-              text: `This library is kept in the pCloud folder ${chosen.folder ?? ''}. Synchronize to bring both sides up to date.`,
+              text: `This library is kept in the ${choosing.label} folder ${folder}. Synchronize to bring both sides up to date.`,
               error: false,
             });
           }}

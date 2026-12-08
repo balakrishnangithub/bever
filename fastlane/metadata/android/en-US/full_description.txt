@@ -13,6 +13,8 @@ Bever is a free, open-source note application that keeps everything on your devi
 
 <b>Your notes are yours</b>
 • Imports and exports ENEX files without loss, so a library kept in Evernote can be brought along
-• Optional synchronization through your own pCloud storage, started by you. pCloud is a proprietary service, and the remote copy is not end-to-end encrypted
+• Optional synchronization with storage of your own, started by you: pCloud, Google Drive, or any WebDAV server, such as Nextcloud. A library can be kept in several at once, each holding all of it
+• Of Google Drive, Bever asks only for the files it makes itself, and it uses no library of Google's
+• pCloud and Google Drive are proprietary services, and the remote copy is not end-to-end encrypted
 
-Bever is an independent project and is not affiliated with Evernote or pCloud.
+Bever is an independent project and is not affiliated with Evernote, pCloud or Google.

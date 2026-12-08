@@ -17,13 +17,13 @@
 //! not what was last seen.
 //!
 //! Nothing here knows which storage service it is.
-use rusqlite::params;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use super::{
+    destination::{keep, kept, Kept},
     remote::{Listing, RemoteStore},
-    Layout, BLOBS, DEFAULT_REMOTE_ROOT, ITEMS,
+    Layout, BLOBS, ITEMS,
 };
 use crate::{
     db::Library,
@@ -32,14 +32,6 @@ use crate::{
 
 /// The file that says a folder holds a library, and which.
 pub const MARKER: &str = "library.json";
-
-/// The setting that names the folder chosen for this library.
-const FOLDER: &str = "sync_folder";
-/// The setting [`Known`] is kept in.
-const IDENTITY: &str = "sync_library";
-/// Settings that are true of the library last synchronized with, and of no
-/// other.
-const OF_THE_REMOTE: [&str; 2] = ["sync_metadata_seen", "last_sync_at"];
 
 #[derive(Debug, Serialize, Deserialize)]
 struct Marker {
@@ -82,33 +74,20 @@ pub enum Choice {
     Existing,
 }
 
-impl Library {
-    /// The folder this library synchronizes with, once that is settled: the
-    /// one chosen for it, or, for a library that was synchronized before
-    /// folders could be chosen, the one every library had.
-    pub fn sync_folder(&self) -> Result<Option<String>> {
-        if let Some(folder) = self.setting(FOLDER)?.filter(|folder| !folder.is_empty()) {
-            return Ok(Some(folder));
-        }
-        let connection = self.connection.lock();
-        let synchronized: bool = connection.query_row(
-            "SELECT EXISTS(SELECT 1 FROM sync_items)
-                 OR EXISTS(SELECT 1 FROM settings WHERE key IN (?1, ?2, ?3))",
-            params![OF_THE_REMOTE[0], OF_THE_REMOTE[1], IDENTITY],
-            |row| row.get(0),
-        )?;
-        Ok(synchronized.then(|| DEFAULT_REMOTE_ROOT.to_owned()))
-    }
-}
-
-pub(crate) fn known(library: &Library) -> Result<Option<Known>> {
-    Ok(library
-        .setting(IDENTITY)?
+/// Which library a storage's folder said it holds, when last seen.
+pub(crate) fn known(library: &Library, destination: &str) -> Result<Option<Known>> {
+    let connection = library.connection.lock();
+    Ok(kept(&connection, destination, Kept::Library)?
         .and_then(|stored| serde_json::from_str(&stored).ok()))
 }
 
-fn remember(library: &Library, known: &Known) -> Result<()> {
-    library.set_setting(IDENTITY, &serde_json::to_string(known)?)
+fn remember(library: &Library, destination: &str, known: &Known) -> Result<()> {
+    keep(
+        &library.connection.lock(),
+        destination,
+        Kept::Library,
+        Some(&serde_json::to_string(known)?),
+    )
 }
 
 /// Whether what a folder holds is a library: it says so, or, written before
@@ -168,7 +147,7 @@ pub(crate) fn recognise(
     layout: &Layout,
     listing: Option<&Listing>,
 ) -> Result<bool> {
-    let known = known(library)?;
+    let known = known(library, &layout.destination)?;
     let Some(listing) = listing else {
         // A folder that was never there is made by the run. One that was
         // there is not made again: an empty folder in its place would be
@@ -191,6 +170,7 @@ pub(crate) fn recognise(
             }
             remember(
                 library,
+                &layout.destination,
                 &Known {
                     id,
                     version: marker.version.clone(),
@@ -208,7 +188,7 @@ pub(crate) fn recognise(
 /// Makes the folder of a run say which library it holds. A run does this
 /// last, when the folder holds what the library has.
 pub(crate) fn mark(library: &Library, remote: &dyn RemoteStore, layout: &Layout) -> Result<()> {
-    remember(library, &write(remote, &layout.root)?)
+    remember(library, &layout.destination, &write(remote, &layout.root)?)
 }
 
 /// Whether `path` names a folder a library can be kept in: absolute, with
@@ -224,9 +204,14 @@ pub(crate) fn is_folder_path(path: &str) -> bool {
             .any(|part| part == "." || part == ".." || part.trim() != part)
 }
 
-/// What is in a folder, for choosing where a library is kept. `/` is the
-/// top of the storage.
-pub fn look(library: &Library, remote: &dyn RemoteStore, path: &str) -> Result<FolderView> {
+/// What is in a folder of a storage, for choosing where a library is kept
+/// there. `/` is the top of the storage.
+pub fn look(
+    library: &Library,
+    remote: &dyn RemoteStore,
+    destination: &str,
+    path: &str,
+) -> Result<FolderView> {
     if path != "/" && !is_folder_path(path) {
         return Err(BeverError::Invalid(format!("{path} is not a folder")));
     }
@@ -235,13 +220,13 @@ pub fn look(library: &Library, remote: &dyn RemoteStore, path: &str) -> Result<F
         .ok_or_else(|| BeverError::NotFound(format!("there is no folder {path}")))?;
     let holds_library = path != "/" && holds_library(&listing);
     let ours = holds_library
-        && match (listing.file(MARKER), known(library)?) {
+        && match (listing.file(MARKER), known(library, destination)?) {
             (Some(marker), Some(known)) => {
                 (!marker.version.is_empty() && marker.version == known.version)
                     || read(remote, path)? == known.id
             }
             (None, Some(_)) => false,
-            (_, None) => from_before(library, path)?,
+            (_, None) => from_before(library, destination, path)?,
         };
     let mut folders = if holds_library {
         Vec::new()
@@ -261,11 +246,12 @@ pub fn look(library: &Library, remote: &dyn RemoteStore, path: &str) -> Result<F
 /// Whether `path` is where this library was synchronized before libraries
 /// were named: it knows no name for what it synchronizes with, and that is
 /// the folder it synchronizes with. What is there is then its own library.
-fn from_before(library: &Library, path: &str) -> Result<bool> {
-    Ok(known(library)?.is_none() && library.sync_folder()?.as_deref() == Some(path))
+fn from_before(library: &Library, destination: &str, path: &str) -> Result<bool> {
+    Ok(known(library, destination)?.is_none()
+        && library.sync_folder(destination)?.as_deref() == Some(path))
 }
 
-/// Settles where this library is kept.
+/// Settles where this library is kept at a storage.
 ///
 /// [`Choice::New`] makes the folder, which must not be there yet or must be
 /// empty, and has it say that it holds a library. Every note of this device
@@ -277,10 +263,12 @@ fn from_before(library: &Library, path: &str) -> Result<bool> {
 /// another, the two become one: the notes of each go to the other, and a
 /// note that both have, and have differently, is kept twice.
 ///
-/// Nothing is removed from the folder that was synchronized with before.
+/// Nothing is removed from the folder that was synchronized with before,
+/// and nothing changes in what is known of the library's other storages.
 pub fn choose(
     library: &Library,
     remote: &dyn RemoteStore,
+    destination: &str,
     path: &str,
     choice: Choice,
 ) -> Result<()> {
@@ -289,8 +277,8 @@ pub fn choose(
             "{path} cannot be the folder of a library"
         )));
     }
-    let before = known(library)?;
-    let from_before = from_before(library, path)?;
+    let before = known(library, destination)?;
+    let from_before = from_before(library, destination, path)?;
     let listing = remote.list(path)?;
     let (now, same) = match choice {
         Choice::New => {
@@ -340,32 +328,25 @@ pub fn choose(
     let transaction = connection.transaction()?;
     if !same {
         // What this device knows of the storage is true of the library it
-        // synchronized with, and is forgotten with it.
-        transaction.execute("DELETE FROM sync_items", [])?;
-        for key in OF_THE_REMOTE {
-            transaction.execute("DELETE FROM settings WHERE key = ?1", [key])?;
-        }
-        match choice {
-            // Nothing is there to delete.
-            Choice::New => {
-                transaction.execute("DELETE FROM sync_tombstones WHERE kind = 'note'", [])?;
-            }
-            // A note both have may differ, and neither is known to be the
-            // later: counted as changed here, it is kept beside the other.
-            Choice::Existing => {
-                transaction.execute("UPDATE notes SET dirty = 1", [])?;
-            }
-        }
-    }
-    for (key, value) in [
-        (FOLDER, path.to_owned()),
-        (IDENTITY, serde_json::to_string(&now)?),
-    ] {
+        // synchronized with there, and is forgotten with it. Every note is
+        // then one the folder is not known to have: a new folder is given
+        // them all, and where a library is joined, a note both have that
+        // differs, neither being known to be the later, is kept beside the
+        // other.
         transaction.execute(
-            "INSERT INTO settings(key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-            params![key, value],
+            "DELETE FROM sync_state WHERE destination = ?1",
+            [destination],
         )?;
+        keep(&transaction, destination, Kept::MetadataSeen, None)?;
+        keep(&transaction, destination, Kept::LastSync, None)?;
     }
+    keep(&transaction, destination, Kept::Folder, Some(path))?;
+    keep(
+        &transaction,
+        destination,
+        Kept::Library,
+        Some(&serde_json::to_string(&now)?),
+    )?;
     transaction.commit()?;
     Ok(())
 }

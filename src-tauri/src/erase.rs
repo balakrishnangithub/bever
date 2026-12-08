@@ -40,8 +40,10 @@ pub(crate) async fn erase_local_data(app: AppHandle) -> Result<(), String> {
                     .into(),
             ));
         }
+        let storages = state.library.sync_destinations()?;
         state.library.erase()?;
         files::purge_opened_attachments(app);
+        crate::storage::forget_sign_ins(&storages)?;
         if !is_other_library() {
             delete_access_token()?;
         }

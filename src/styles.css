@@ -5534,3 +5534,58 @@ span.stack-toggle {
 .sync-folder-act .settings-pending {
   margin-top: 0;
 }
+
+/* The storages a library is synchronized with, each with where the library
+   is kept in it. */
+.storage-list {
+  display: grid;
+  gap: 9px;
+  margin: 12px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.storage {
+  padding: 3px 11px 11px;
+  border: 1px solid var(--soft-line);
+  border-radius: 7px;
+}
+/* What a line says may wrap; what it lets one do stays at its end. */
+.storage .setting-ok {
+  flex-wrap: wrap;
+  column-gap: 6px;
+}
+.storage .setting-ok > span {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.storage .setting-ok strong {
+  color: var(--ink);
+}
+.storage .setting-ok svg {
+  flex: none;
+}
+.storage .not-connected {
+  color: var(--muted);
+}
+.storage .sync-folder-unsettled {
+  margin-top: 9px;
+}
+.storage-add [aria-pressed='true'] {
+  border-color: var(--accent);
+  color: var(--accent-strong);
+}
+.storage-form {
+  margin-top: 13px;
+  padding-top: 13px;
+  border-top: 1px solid var(--soft-line);
+}
+.storage-form code {
+  overflow-wrap: anywhere;
+}
+.sync-folder-note {
+  margin: 10px 0 0;
+  color: var(--faint);
+  font-size: 12px;
+  line-height: 1.5;
+}

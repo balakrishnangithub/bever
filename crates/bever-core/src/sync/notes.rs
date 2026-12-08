@@ -21,6 +21,7 @@ use sha2::{Digest as _, Sha256};
 use uuid::Uuid;
 
 use super::{
+    destination::{self, DELETED},
     metadata, note_file,
     remote::{RemoteFile, RemoteStore},
     transfer::{for_each_parallel, WORKERS},
@@ -45,15 +46,16 @@ const BATCH: usize = 32;
 /// making a request that takes minutes and is repeated whole when it fails.
 const REQUEST_BYTES: usize = 8 * 1024 * 1024;
 
-/// `sync_items.remote_version` of an envelope whose version is not known:
+/// `sync_state.remote_version` of an envelope whose version is not known:
 /// it is downloaded when next listed.
 const UNKNOWN: &str = "-";
 
-/// `sync_items.synced_hash` of a note whose deletion is known to the remote.
-const DELETED: &str = "tombstone";
-/// `sync_items.synced_hash` of a note that must be uploaded although the
+/// `sync_state.synced_hash` of a note that must be uploaded although the
 /// user did not edit it (for example after text recognition finished).
 const NEEDS_PUSH: &str = "";
+/// `sync_state.local_revision` of a note the storage is not known to have
+/// as it is here.
+const NOT_AS_HERE: i64 = -1;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -86,6 +88,16 @@ struct SyncState {
     remote_version: String,
 }
 
+/// One note's [`SyncState`] at a storage, and the revision the note has
+/// here when the storage has it as it is here.
+struct Record<'a> {
+    id: &'a str,
+    revision: i64,
+    mark: &'a str,
+    version: &'a str,
+    local_revision: i64,
+}
+
 /// Which of the folders a run works in were already there when it began. One
 /// that was made by this run is empty, and is not listed.
 #[derive(Debug, Clone, Copy)]
@@ -100,13 +112,16 @@ struct Upload<T> {
     files: Vec<(String, Vec<u8>)>,
 }
 
-/// Divides files into requests of at most [`REQUEST_BYTES`] each; a file
-/// larger than that travels alone.
-fn requests<T>(files: Vec<(T, String, Vec<u8>)>) -> Vec<Upload<T>> {
+/// Divides files into requests of at most [`REQUEST_BYTES`] each, and of
+/// no more files than the store takes with one (`at_most`); a file larger
+/// than that travels alone.
+fn requests<T>(files: Vec<(T, String, Vec<u8>)>, at_most: usize) -> Vec<Upload<T>> {
     let mut uploads: Vec<Upload<T>> = Vec::new();
     let mut bytes_in_last = 0;
     for (note, name, bytes) in files {
-        let fits = uploads.last().is_some_and(|last| last.files.len() < BATCH)
+        let fits = uploads
+            .last()
+            .is_some_and(|last| last.files.len() < BATCH.min(at_most))
             && bytes_in_last + bytes.len() <= REQUEST_BYTES;
         if !fits {
             uploads.push(Upload {
@@ -131,6 +146,9 @@ pub(crate) struct Session<'a> {
     files: Vec<RemoteFile>,
     folders: Folders,
     states: HashMap<String, SyncState>,
+    /// Whether the library is kept in other storages too. What this run
+    /// receives is then theirs to be given.
+    others: bool,
     /// Attachment files that could not be read in this run, each with the
     /// reason: they are not tried again for every note that has them.
     unreadable: HashMap<String, String>,
@@ -178,13 +196,15 @@ impl<'a> Session<'a> {
         } else {
             Vec::new()
         };
+        let others = destination::has_others(&library.connection.lock(), &layout.destination)?;
         Ok(Self {
             library,
             remote,
             layout,
             files,
             folders,
-            states: sync_states(library)?,
+            states: sync_states(library, &layout.destination)?,
+            others,
             unreadable: HashMap::new(),
         })
     }
@@ -208,11 +228,14 @@ impl<'a> Session<'a> {
         if total == 0 {
             return Ok(());
         }
+        // Deleted here, and this storage does not know of it yet.
         let deleted_here = local_note_tombstones(self.library)?
             .into_iter()
             .map(|(id, _)| id)
+            .filter(|id| !self.knows_deletion(id))
             .collect::<HashSet<_>>();
         let (remote, items) = (self.remote, self.layout.items());
+        let destination = self.layout.destination.as_str();
         let cancel = progress.cancel();
         let mut downloaded = 0;
         for batch in changed.chunks(BATCH) {
@@ -264,14 +287,29 @@ impl<'a> Session<'a> {
                     continue;
                 }
                 if envelope.deleted {
-                    let kept = !apply_remote_deletion(self.library, &envelope.id)?;
-                    if !kept {
+                    let outcome = apply_remote_deletion(
+                        self.library,
+                        destination,
+                        &envelope.id,
+                        self.others,
+                    )?;
+                    if outcome == Deletion::Removed {
                         report.pulled += 1;
                     }
                     // A note edited here since the last run outlives a remote
                     // deletion and is uploaded again.
-                    let mark = if kept { NEEDS_PUSH } else { DELETED };
-                    self.record(&envelope.id, envelope.revision, mark, &version)?;
+                    let mark = if outcome == Deletion::Outlived {
+                        NEEDS_PUSH
+                    } else {
+                        DELETED
+                    };
+                    self.record(Record {
+                        id: &envelope.id,
+                        revision: envelope.revision,
+                        mark,
+                        version: &version,
+                        local_revision: NOT_AS_HERE,
+                    })?;
                     continue;
                 }
                 let Some(mut note) = envelope.payload else {
@@ -284,7 +322,13 @@ impl<'a> Session<'a> {
                 if deleted_here.contains(&note.id) {
                     // Deleted here since the last run; the deletion is
                     // uploaded by `push` with a revision above this one.
-                    self.record(&note.id, envelope.revision, NEEDS_PUSH, &version)?;
+                    self.record(Record {
+                        id: &note.id,
+                        revision: envelope.revision,
+                        mark: NEEDS_PUSH,
+                        version: &version,
+                        local_revision: NOT_AS_HERE,
+                    })?;
                     continue;
                 }
                 placements.push(Placement {
@@ -299,17 +343,23 @@ impl<'a> Session<'a> {
             let _blobs = self.library.blob_guard();
             self.download_blobs(&to_apply, report, progress)?;
             for ((note, version), placement) in to_apply.into_iter().zip(placements) {
-                let outcome = apply_remote_note(self.library, &note, &placement)?;
+                let outcome = apply_remote_note(self.library, destination, &note, &placement)?;
                 if outcome.conflict {
                     report.conflicts += 1;
                 }
                 report.pulled += 1;
-                let mark = if outcome.needs_push {
-                    NEEDS_PUSH.to_owned()
+                let (mark, local_revision) = if outcome.needs_push {
+                    (NEEDS_PUSH.to_owned(), NOT_AS_HERE)
                 } else {
-                    content_hash(&note)?
+                    (content_hash(&note)?, note.revision)
                 };
-                self.record(&note.id, note.revision, &mark, &version)?;
+                self.record(Record {
+                    id: &note.id,
+                    revision: note.revision,
+                    mark: &mark,
+                    version: &version,
+                    local_revision,
+                })?;
             }
             progress.seen(report);
         }
@@ -378,7 +428,7 @@ impl<'a> Session<'a> {
         report: &mut SyncReport,
         progress: &mut Progress<'_>,
     ) -> Result<()> {
-        let pending = pending_note_ids(self.library)?;
+        let pending = pending_note_ids(self.library, &self.layout.destination)?;
         let total = pending.len() as u64;
         let (library, remote, layout) = (self.library, self.remote, self.layout);
         let cancel = progress.cancel();
@@ -398,12 +448,11 @@ impl<'a> Session<'a> {
             for id in batch {
                 match library.get_note(id) {
                     // Changed and put back as it was, which a discarded
-                    // edit is: the remote has this very note, and sending
-                    // it again would tell every device of a change that
-                    // is none.
-                    Ok(note) if self.is_as_synced(&note)? => {
-                        mark_note_synced(library, &note.id, note.revision, note.revision)?;
-                    }
+                    // edit is; or sent to another storage, or received
+                    // from one, since this one had it. The remote has this
+                    // very note, and sending it again would tell every
+                    // device of a change that is none.
+                    Ok(note) if self.is_as_synced(&note)? => self.settle(&note)?,
                     Ok(note) => notes.push(note),
                     // Deleted since the list was made.
                     Err(BeverError::NotFound(_)) => {}
@@ -531,7 +580,10 @@ impl<'a> Session<'a> {
                         .states
                         .get(&note.id)
                         .map_or(0, |state| state.remote_revision);
-                    note.revision = loaded_revision.max(seen) + 1;
+                    // Above what the remote has. A note that was changed
+                    // here is that already, and keeps its revision: sent to
+                    // another storage too, it is there what it is here.
+                    note.revision = loaded_revision.max(seen + 1);
                     (note, loaded_revision)
                 })
                 .collect::<Vec<_>>();
@@ -565,7 +617,7 @@ impl<'a> Session<'a> {
             // they are very long.
             let items = layout.items();
             for_each_parallel(
-                requests(files),
+                requests(files, remote.files_per_upload()),
                 WORKERS,
                 &cancel,
                 |upload| remote.upload_all(&items, &upload.files),
@@ -574,12 +626,18 @@ impl<'a> Session<'a> {
                         // A note edited while it was being uploaded stays pending.
                         let current =
                             mark_note_synced(library, &note.id, loaded_revision, note.revision)?;
-                        let mark = if current {
-                            content_hash(&note)?
+                        let (mark, local_revision) = if current {
+                            (content_hash(&note)?, note.revision)
                         } else {
-                            NEEDS_PUSH.to_owned()
+                            (NEEDS_PUSH.to_owned(), NOT_AS_HERE)
                         };
-                        self.record(&note.id, note.revision, &mark, &file.version)?;
+                        self.record(Record {
+                            id: &note.id,
+                            revision: note.revision,
+                            mark: &mark,
+                            version: &file.version,
+                            local_revision,
+                        })?;
                         report.pushed += 1;
                         progress.seen(report);
                         uploaded_notes += 1;
@@ -617,16 +675,34 @@ impl<'a> Session<'a> {
             .files
             .iter()
             .filter_map(|file| note_id_from_filename(&file.name))
+            .map(str::to_owned)
             .collect::<HashSet<_>>();
         let mut files = Vec::new();
         for (id, deleted_at) in tombstones {
             let state = self.states.get(&id);
             let known_remotely = state.is_some() || listed.contains(id.as_str());
-            let already_pushed = state.is_some_and(|state| state.synced_hash == DELETED);
-            if !known_remotely || already_pushed {
-                // Nothing to tell the remote: it never had the note, or
-                // already knows the note is gone.
-                clear_note_tombstone(library, &id)?;
+            if self.knows_deletion(&id) {
+                // The remote knows the note is gone. Another storage may
+                // not, and the deletion waits for it.
+                settle_note_tombstone(library, &id)?;
+                continue;
+            }
+            if !known_remotely {
+                // Nothing to tell the remote: it never had the note. That
+                // it need not be told is remembered where another storage
+                // has yet to be.
+                if self.others {
+                    self.record(Record {
+                        id: &id,
+                        revision: 0,
+                        mark: DELETED,
+                        version: "",
+                        local_revision: NOT_AS_HERE,
+                    })?;
+                    settle_note_tombstone(library, &id)?;
+                } else {
+                    clear_note_tombstone(library, &id)?;
+                }
                 continue;
             }
             let revision = state.map_or(0, |state| state.remote_revision) + 1;
@@ -649,14 +725,20 @@ impl<'a> Session<'a> {
         progress.emit("pushing", "Uploading deletions", 0, 0);
         let items = layout.items();
         for_each_parallel(
-            requests(files),
+            requests(files, remote.files_per_upload()),
             WORKERS,
             &progress.cancel(),
             |upload| remote.upload_all(&items, &upload.files),
             |upload, stored| {
                 for ((id, revision), file) in upload.notes.into_iter().zip(stored) {
-                    self.record(&id, revision, DELETED, &file.version)?;
-                    clear_note_tombstone(library, &id)?;
+                    self.record(Record {
+                        id: &id,
+                        revision,
+                        mark: DELETED,
+                        version: &file.version,
+                        local_revision: NOT_AS_HERE,
+                    })?;
+                    settle_note_tombstone(library, &id)?;
                     report.pushed += 1;
                 }
                 Ok(())
@@ -664,7 +746,24 @@ impl<'a> Session<'a> {
         )
     }
 
-    /// Whether an envelope is the one this library last saw.
+    /// Whether the remote knows that a note was deleted.
+    fn knows_deletion(&self, id: &str) -> bool {
+        self.states
+            .get(id)
+            .is_some_and(|state| state.synced_hash == DELETED)
+    }
+
+    /// Notes that the remote has a note as it is here, without anything
+    /// having been sent.
+    fn settle(&self, note: &Note) -> Result<()> {
+        let connection = self.library.connection.lock();
+        connection.execute(
+            "UPDATE sync_state SET local_revision = ?3 WHERE destination = ?1 AND kind = 'note' AND id = ?2",
+            params![self.layout.destination, note.id, note.revision],
+        )?;
+        Ok(())
+    }
+
     /// Whether a note is, in everything but its revision, what this library
     /// last sent or received of it. The marks that are not a note's hash
     /// (see [`NEEDS_PUSH`], [`DELETED`]) equal no hash.
@@ -687,19 +786,31 @@ impl<'a> Session<'a> {
 
     /// Records what the remote holds of a note and how this library stands
     /// to it.
-    fn record(&mut self, id: &str, revision: i64, mark: &str, version: &str) -> Result<()> {
-        let version = if version.is_empty() { UNKNOWN } else { version };
+    fn record(&mut self, record: Record<'_>) -> Result<()> {
+        let version = if record.version.is_empty() {
+            UNKNOWN
+        } else {
+            record.version
+        };
         let connection = self.library.connection.lock();
         connection.execute(
-            "INSERT INTO sync_items(kind, id, remote_revision, synced_hash, synced_at, remote_version) VALUES ('note', ?1, ?2, ?3, ?4, ?5)
-             ON CONFLICT(kind, id) DO UPDATE SET remote_revision = excluded.remote_revision, synced_hash = excluded.synced_hash, synced_at = excluded.synced_at, remote_version = excluded.remote_version",
-            params![id, revision, mark, Utc::now().timestamp_millis(), version],
+            "INSERT INTO sync_state(destination, kind, id, remote_revision, synced_hash, synced_at, remote_version, local_revision) VALUES (?1, 'note', ?2, ?3, ?4, ?5, ?6, ?7)
+             ON CONFLICT(destination, kind, id) DO UPDATE SET remote_revision = excluded.remote_revision, synced_hash = excluded.synced_hash, synced_at = excluded.synced_at, remote_version = excluded.remote_version, local_revision = excluded.local_revision",
+            params![
+                self.layout.destination,
+                record.id,
+                record.revision,
+                record.mark,
+                Utc::now().timestamp_millis(),
+                version,
+                record.local_revision,
+            ],
         )?;
         self.states.insert(
-            id.to_owned(),
+            record.id.to_owned(),
             SyncState {
-                remote_revision: revision,
-                synced_hash: mark.to_owned(),
+                remote_revision: record.revision,
+                synced_hash: record.mark.to_owned(),
                 remote_version: version.to_owned(),
             },
         );
@@ -714,8 +825,8 @@ impl<'a> Session<'a> {
         let version = if version.is_empty() { UNKNOWN } else { version };
         let connection = self.library.connection.lock();
         connection.execute(
-            "UPDATE sync_items SET remote_version = ?2 WHERE kind = 'note' AND id = ?1",
-            params![id, version],
+            "UPDATE sync_state SET remote_version = ?3 WHERE destination = ?1 AND kind = 'note' AND id = ?2",
+            params![self.layout.destination, id, version],
         )?;
         state.remote_version = version.to_owned();
         Ok(())
@@ -742,13 +853,33 @@ fn content_hash(note: &Note) -> Result<String> {
     Ok(format!("{:x}", Sha256::digest(serde_json::to_vec(&note)?)))
 }
 
-/// Marks a note as needing upload without treating it as edited by the user.
+/// Marks a note as needing upload, to every storage, without treating it
+/// as edited by the user.
 pub(crate) fn mark_needs_push(connection: &rusqlite::Connection, note_id: &str) -> Result<()> {
     connection.execute(
-        "UPDATE sync_items SET synced_hash = ?2 WHERE kind = 'note' AND id = ?1",
+        "UPDATE sync_state SET synced_hash = ?2 WHERE kind = 'note' AND id = ?1",
         params![note_id, NEEDS_PUSH],
     )?;
     Ok(())
+}
+
+/// Whether a note was changed here since a storage had it as it was here.
+/// A note the storage was never told of counts as changed: it is not known
+/// to be the note the storage has under its name.
+fn changed_here(
+    connection: &rusqlite::Connection,
+    destination: &str,
+    note_id: &str,
+) -> Result<Option<bool>> {
+    Ok(connection
+        .query_row(
+            "SELECT s.local_revision IS NOT n.revision FROM notes n
+             LEFT JOIN sync_state s ON s.destination = ?1 AND s.kind = 'note' AND s.id = n.id
+             WHERE n.id = ?2",
+            params![destination, note_id],
+            |row| row.get(0),
+        )
+        .optional()?)
 }
 
 struct Applied {
@@ -761,7 +892,15 @@ struct Applied {
 /// When the local copy was edited since the last run and differs, it is kept
 /// as a separate "conflict copy" note first. The decision is made inside the
 /// transaction, so an edit saved while attachments were downloading is seen.
-fn apply_remote_note(library: &Library, remote: &Note, placement: &Placement) -> Result<Applied> {
+///
+/// The other storages of the library have the note as it was here, if at
+/// all, and are given it as it is now by their next runs.
+fn apply_remote_note(
+    library: &Library,
+    destination: &str,
+    remote: &Note,
+    placement: &Placement,
+) -> Result<Applied> {
     let mut connection = library.connection.lock();
     let transaction = connection.transaction()?;
     let local = match note_with(&transaction, &remote.id) {
@@ -770,13 +909,15 @@ fn apply_remote_note(library: &Library, remote: &Note, placement: &Placement) ->
         Err(error) => return Err(error),
     };
     let mut conflict = false;
+    // The very note that is here, to its revision: received from another
+    // storage, or sent to this one by this device without that having been
+    // recorded. Nothing changes here then.
+    let mut as_here = false;
     if let Some(local) = &local {
-        let edited: bool = transaction.query_row(
-            "SELECT dirty != 0 FROM notes WHERE id = ?1",
-            [&remote.id],
-            |row| row.get(0),
-        )?;
-        if edited && content_hash(local)? != content_hash(remote)? {
+        let edited = changed_here(&transaction, destination, &remote.id)?.unwrap_or(true);
+        let same = content_hash(local)? == content_hash(remote)?;
+        as_here = same && local.revision == remote.revision;
+        if edited && !same {
             let mut copy = local.clone();
             copy.id = Uuid::new_v4().to_string();
             let title = if local.title.is_empty() {
@@ -868,10 +1009,12 @@ fn apply_remote_note(library: &Library, remote: &Note, placement: &Placement) ->
         needs_push = true;
     }
     mark_ocr_pending(&transaction, &note.id)?;
-    transaction.execute(
-        "UPDATE notes SET dirty = ?2 WHERE id = ?1",
-        params![note.id, refiled],
-    )?;
+    if !as_here || refiled {
+        transaction.execute(
+            "UPDATE sync_state SET local_revision = ?3 WHERE kind = 'note' AND id = ?1 AND destination != ?2",
+            params![note.id, destination, NOT_AS_HERE],
+        )?;
+    }
     transaction.commit()?;
     Ok(Applied {
         conflict,
@@ -879,46 +1022,61 @@ fn apply_remote_note(library: &Library, remote: &Note, placement: &Placement) ->
     })
 }
 
-/// Removes a note the remote deleted. Returns false, leaving the note alone,
-/// when it was edited here since the last run.
-fn apply_remote_deletion(library: &Library, id: &str) -> Result<bool> {
-    let edited: Option<bool> = {
-        let connection = library.connection.lock();
-        connection
-            .query_row("SELECT dirty != 0 FROM notes WHERE id = ?1", [id], |row| {
-                row.get(0)
-            })
-            .optional()?
-    };
+/// What became of a note here that the remote says was deleted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Deletion {
+    Removed,
+    /// It was not here: never, or no longer, as when another storage of the
+    /// library told of the deletion first.
+    NotHere,
+    /// It was edited here since the last run, and is left alone.
+    Outlived,
+}
+
+/// Removes a note the remote deleted, unless it was edited here since the
+/// last run. `others` says that the library is kept in other storages too:
+/// they have the note still, and the deletion is left to be told them, or
+/// their next runs would bring the note back.
+fn apply_remote_deletion(
+    library: &Library,
+    destination: &str,
+    id: &str,
+    others: bool,
+) -> Result<Deletion> {
+    let edited = changed_here(&library.connection.lock(), destination, id)?;
     match edited {
-        Some(true) => Ok(false),
+        Some(true) => Ok(Deletion::Outlived),
         Some(false) => {
-            library.purge_notes(std::slice::from_ref(&id.to_owned()), false)?;
-            Ok(true)
+            library.purge_notes(std::slice::from_ref(&id.to_owned()), others)?;
+            Ok(Deletion::Removed)
         }
-        None => Ok(true),
+        None => Ok(Deletion::NotHere),
     }
 }
 
-/// Notes to upload: edited ones, ones the remote has never seen, and ones
-/// marked by [`mark_needs_push`]. Decided from flags alone, so a run with
+/// Notes to upload: ones changed since the remote had them as they were
+/// here, ones the remote has never seen, and ones marked by
+/// [`mark_needs_push`]. Decided from what is recorded alone, so a run with
 /// nothing to do never loads a note.
-fn pending_note_ids(library: &Library) -> Result<Vec<String>> {
+fn pending_note_ids(library: &Library, destination: &str) -> Result<Vec<String>> {
     let connection = library.connection.lock();
     let ids = connection
         .prepare(
             "SELECT n.id FROM notes n
-             LEFT JOIN sync_items s ON s.kind = 'note' AND s.id = n.id
-             WHERE n.dirty != 0 OR s.id IS NULL OR s.synced_hash = ?1
+             LEFT JOIN sync_state s ON s.destination = ?1 AND s.kind = 'note' AND s.id = n.id
+             WHERE s.id IS NULL OR s.synced_hash = ?2 OR s.local_revision != n.revision
              ORDER BY n.title COLLATE NOCASE, n.id",
         )?
-        .query_map([NEEDS_PUSH], |row| row.get::<_, String>(0))?
+        .query_map(params![destination, NEEDS_PUSH], |row| {
+            row.get::<_, String>(0)
+        })?
         .collect::<std::result::Result<Vec<_>, _>>()?;
     Ok(ids)
 }
 
-/// Records an upload. Returns false when the note changed after it was read
-/// for uploading; it then stays marked as edited so the change is not lost.
+/// Gives a note the revision it was uploaded with. Returns false when the
+/// note changed after it was read for uploading; it then is not what the
+/// remote has, and goes with the next run.
 fn mark_note_synced(
     library: &Library,
     id: &str,
@@ -927,7 +1085,7 @@ fn mark_note_synced(
 ) -> Result<bool> {
     let connection = library.connection.lock();
     let unchanged = connection.execute(
-        "UPDATE notes SET revision = ?3, dirty = 0 WHERE id = ?1 AND revision = ?2",
+        "UPDATE notes SET revision = ?3 WHERE id = ?1 AND revision = ?2",
         params![id, loaded_revision, uploaded_revision],
     )? > 0;
     Ok(unchanged)
@@ -944,6 +1102,11 @@ fn local_note_tombstones(library: &Library) -> Result<Vec<(String, i64)>> {
     Ok(rows)
 }
 
+/// Lets go of a note's deletion once every storage knows of it.
+fn settle_note_tombstone(library: &Library, id: &str) -> Result<()> {
+    destination::settle_tombstone(&library.connection.lock(), id)
+}
+
 fn clear_note_tombstone(library: &Library, id: &str) -> Result<()> {
     let connection = library.connection.lock();
     connection.execute(
@@ -953,13 +1116,13 @@ fn clear_note_tombstone(library: &Library, id: &str) -> Result<()> {
     Ok(())
 }
 
-fn sync_states(library: &Library) -> Result<HashMap<String, SyncState>> {
+fn sync_states(library: &Library, destination: &str) -> Result<HashMap<String, SyncState>> {
     let connection = library.connection.lock();
     let rows = connection
         .prepare(
-            "SELECT id, remote_revision, synced_hash, remote_version FROM sync_items WHERE kind = 'note'",
+            "SELECT id, remote_revision, synced_hash, remote_version FROM sync_state WHERE destination = ?1 AND kind = 'note'",
         )?
-        .query_map([], |row| {
+        .query_map([destination], |row| {
             Ok((
                 row.get::<_, String>(0)?,
                 SyncState {

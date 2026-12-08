@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 
 use super::{
+    destination::{keep, kept, Kept},
     remote::{RemoteFile, RemoteStore},
     Layout, Progress, METADATA,
 };
@@ -45,13 +46,20 @@ pub(crate) struct Seen {
     fingerprint: String,
 }
 
-/// The setting [`Seen`] is kept in.
-const SEEN: &str = "sync_metadata_seen";
-
-fn remembered(library: &Library) -> Result<Option<Seen>> {
-    Ok(library
-        .setting(SEEN)?
+/// What was last seen of the metadata at the storage of a run.
+fn remembered(library: &Library, layout: &Layout) -> Result<Option<Seen>> {
+    let connection = library.connection.lock();
+    Ok(kept(&connection, &layout.destination, Kept::MetadataSeen)?
         .and_then(|stored| serde_json::from_str(&stored).ok()))
+}
+
+fn remember(library: &Library, layout: &Layout, seen: &Seen) -> Result<()> {
+    keep(
+        &library.connection.lock(),
+        &layout.destination,
+        Kept::MetadataSeen,
+        Some(&serde_json::to_string(seen)?),
+    )
 }
 
 /// Merges the remote metadata into the library, unless the library already
@@ -70,7 +78,7 @@ pub(crate) fn pull(
         // Nothing has been uploaded yet.
         return Ok(None);
     };
-    if let Some(seen) = remembered(library)? {
+    if let Some(seen) = remembered(library, layout)? {
         if !listed.version.is_empty() && seen.version == listed.version {
             return Ok(Some(seen));
         }
@@ -100,7 +108,7 @@ fn receive(
         revision: envelope.revision,
         fingerprint: fingerprint(&envelope.snapshot, &envelope.tombstones),
     };
-    library.set_setting(SEEN, &serde_json::to_string(&seen)?)?;
+    remember(library, layout, &seen)?;
     Ok(seen)
 }
 
@@ -161,7 +169,7 @@ pub(crate) fn push(
         revision: envelope.revision,
         fingerprint,
     };
-    library.set_setting(SEEN, &serde_json::to_string(&seen)?)
+    remember(library, layout, &seen)
 }
 
 /// Makes a notebook known that a note arrived for before any notebook list

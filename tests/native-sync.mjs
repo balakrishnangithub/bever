@@ -1,16 +1,17 @@
 // Drives synchronization in the real Windows application, against a
-// stand-in for pCloud that this test runs on the same computer.
+// stand-in for pCloud, one for a WebDAV server and one for Google Drive,
+// that this test runs on the same computer.
 //
 //   npm run tauri -- build --no-bundle
 //   cargo build --release -p bever-core --example import_enex
 //   node tests/native-sync.mjs
 //
 // The application is started with its own temporary library
-// (BEVER_DATA_DIR) and is told where the stand-in listens
-// (BEVER_PCLOUD_STAND_IN). It then reads no sign-in, saves none, and sends
-// nothing anywhere but to 127.0.0.1; pCloud itself is never reached, and
-// neither are the installed application, its library or its sign-in, which
-// is checked at the end.
+// (BEVER_DATA_DIR) and is told where the stand-ins listen
+// (BEVER_PCLOUD_STAND_IN, BEVER_WEBDAV_STAND_IN, BEVER_GDRIVE_STAND_IN). It then reads no sign-in,
+// saves none, and sends nothing anywhere but to 127.0.0.1; pCloud itself is
+// never reached, and neither are the installed application, its library or
+// its sign-ins, which is checked at the end.
 //
 // What is looked at is what a person has to be able to rely on when a run
 // takes hours: that it can be stopped at once, that one file that cannot be
@@ -241,6 +242,257 @@ const standIn = `http://127.0.0.1:${server.address().port}`;
 const notesThere = () => remote.under('/Bever/items').length;
 const attachmentsThere = () => remote.under('/Bever/blobs').length;
 
+// --- The stand-in for a WebDAV server ---------------------------------------
+// Its storage is at /dav/. It keeps folders and files in memory, answers the
+// four kinds of request a run makes, and can be told to refuse them all.
+const dav = {
+  folders: new Set(['/', '/Documents']),
+  /** path -> { size, tag, content } ; the content of attachments is not kept. */
+  files: new Map([['/Documents/letter.txt', { size: 6, tag: 't0', content: Buffer.from('letter') }]]),
+  requests: 0,
+  tags: 0,
+  /** Whether every request is refused, as by an account that was closed. */
+  forbidden: false,
+  /** What was sent as sign-in, each once. */
+  signIns: new Set(),
+  under(folder) {
+    const prefix = folder.endsWith('/') ? folder : `${folder}/`;
+    return [...this.files.keys()].filter(
+      (path) => path.startsWith(prefix) && !path.slice(prefix.length).includes('/'),
+    );
+  },
+};
+const davServer = createServer(async (request, response) => {
+  dav.requests += 1;
+  dav.signIns.add(request.headers.authorization ?? '');
+  const reply = (status, body = '', headers = {}) => {
+    const text = Buffer.isBuffer(body) ? body : Buffer.from(body);
+    response.writeHead(status, { 'Content-Length': text.length, ...headers });
+    response.end(text);
+  };
+  try {
+    const chunks = [];
+    for await (const chunk of request) chunks.push(chunk);
+    const url = new URL(request.url, 'http://127.0.0.1');
+    if (!url.pathname.startsWith('/dav/')) return reply(404);
+    if (dav.forbidden) return reply(403);
+    const path = decodeURIComponent(url.pathname.slice('/dav'.length)).replace(/\/$/, '') || '/';
+    const inside = (other) => {
+      const prefix = path === '/' ? '/' : `${path}/`;
+      return other !== path && other.startsWith(prefix) && !other.slice(prefix.length).includes('/');
+    };
+    const href = (other) => `/dav${encodeURI(other).replaceAll('&', '%26')}`;
+    if (request.method === 'PROPFIND') {
+      if (!dav.folders.has(path)) return reply(404);
+      const said = (address, properties) =>
+        `<d:response><d:href>${address}</d:href><d:propstat><d:prop>${properties}</d:prop>` +
+        '<d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response>';
+      const folder = '<d:resourcetype><d:collection/></d:resourcetype>';
+      return reply(
+        207,
+        '<?xml version="1.0"?><d:multistatus xmlns:d="DAV:">' +
+          said(`${href(path).replace(/\/$/, '')}/`, folder) +
+          [...dav.folders]
+            .filter(inside)
+            .map((other) => said(`${href(other)}/`, folder))
+            .join('') +
+          dav
+            .under(path)
+            .map((file) =>
+              said(
+                href(file),
+                `<d:resourcetype/><d:getcontentlength>${dav.files.get(file).size}</d:getcontentlength>` +
+                  `<d:getetag>&quot;${dav.files.get(file).tag}&quot;</d:getetag>`,
+              ),
+            )
+            .join('') +
+          '</d:multistatus>',
+      );
+    }
+    if (request.method === 'MKCOL') {
+      if (dav.folders.has(path)) return reply(405);
+      dav.folders.add(path);
+      return reply(201);
+    }
+    if (request.method === 'PUT') {
+      if (!dav.folders.has(path.slice(0, path.lastIndexOf('/')) || '/')) return reply(409);
+      const content = Buffer.concat(chunks);
+      const tag = `t${(dav.tags += 1)}`;
+      dav.files.set(path, { size: content.length, tag, content: path.includes('/blobs/') ? null : content });
+      return reply(201, '', { ETag: `"${tag}"` });
+    }
+    if (request.method === 'GET') {
+      const content = dav.files.get(path)?.content;
+      return content ? reply(200, content) : reply(404);
+    }
+    return reply(405);
+  } catch (error) {
+    response.destroy(error);
+  }
+});
+await new Promise((done) => davServer.listen(0, '127.0.0.1', done));
+const davStandIn = `http://127.0.0.1:${davServer.address().port}/dav/`;
+
+// --- The stand-in for Google Drive ------------------------------------------
+// Files and folders are known there by identifiers, and by the folder they
+// are in; several may have one name. It answers what a run asks: a token,
+// whose Drive it is, a search, a folder to be made, and the three ways a
+// file is sent.
+const drive = {
+  /** id -> { id, name, parent, folder, size, content, made, changed } */
+  items: new Map(),
+  clock: 0,
+  sessions: [],
+  requests: 0,
+  tokens: 0,
+  /** What was sent to have a token, each once. */
+  signIns: new Set(),
+  add(name, parent, folder, content) {
+    this.clock += 1;
+    const item = {
+      id: `id${this.clock}`,
+      name,
+      parent,
+      folder,
+      size: content.length,
+      // The content of attachments is not kept.
+      content: content.length > 100_000 ? null : content,
+      made: this.clock,
+      changed: this.clock,
+      tag: `m${this.clock}`,
+    };
+    this.items.set(item.id, item);
+    return item;
+  },
+  replace(id, content) {
+    const item = this.items.get(id);
+    if (!item) return null;
+    this.clock += 1;
+    Object.assign(item, {
+      size: content.length,
+      content: content.length > 100_000 ? null : content,
+      changed: this.clock,
+      tag: `m${this.clock}`,
+    });
+    return item;
+  },
+  /** The files directly in the folder at a path. */
+  under(path) {
+    let parent = 'root';
+    for (const name of path.split('/').filter(Boolean)) {
+      parent = [...this.items.values()].find(
+        (item) => item.folder && item.parent === parent && item.name === name,
+      )?.id;
+      if (!parent) return [];
+    }
+    return [...this.items.values()].filter((item) => !item.folder && item.parent === parent);
+  },
+};
+const driveFolder = 'application/vnd.google-apps.folder';
+const driveServer = createServer(async (request, response) => {
+  drive.requests += 1;
+  const reply = (status, body = '', headers = {}) => {
+    const text = Buffer.isBuffer(body)
+      ? body
+      : Buffer.from(typeof body === 'string' ? body : JSON.stringify(body));
+    response.writeHead(status, { 'Content-Length': text.length, ...headers });
+    response.end(text);
+  };
+  const told = (item) => ({
+    id: item.id,
+    name: item.name,
+    mimeType: item.folder ? driveFolder : 'application/octet-stream',
+    size: String(item.size),
+    md5Checksum: item.folder ? undefined : item.tag,
+    createdTime: new Date(Date.UTC(2026, 0, 1) + item.made * 1000).toISOString(),
+    modifiedTime: new Date(Date.UTC(2026, 0, 1) + item.changed * 1000).toISOString(),
+  });
+  try {
+    const chunks = [];
+    for await (const chunk of request) chunks.push(chunk);
+    const content = Buffer.concat(chunks);
+    const url = new URL(request.url, 'http://127.0.0.1');
+    const asked = url.searchParams;
+    if (url.pathname === '/token') {
+      drive.signIns.add(content.toString('utf8').replace(/client_id=[^&]*&?/, ''));
+      drive.tokens += 1;
+      return reply(200, { access_token: `token-${drive.tokens}`, expires_in: 3600 });
+    }
+    if (request.headers.authorization !== `Bearer token-${drive.tokens}`)
+      return reply(401, { error: { errors: [{ reason: 'authError' }] } });
+    const id = url.pathname.split('/').pop();
+    const uploading = url.pathname.startsWith('/upload/');
+    if (request.method === 'GET' && url.pathname === '/drive/v3/about')
+      return reply(200, { user: { emailAddress: 'someone@example.com' } });
+    if (request.method === 'GET' && url.pathname === '/drive/v3/files') {
+      const query = asked.get('q') ?? '';
+      const parent = /'([^']*)' in parents/.exec(query)?.[1];
+      const name = /^name = '((?:[^'\\]|\\.)*)' and /.exec(query)?.[1]?.replace(/\\(.)/g, '$1');
+      const folders = query.includes("mimeType = '") ? true : query.includes("mimeType != '") ? false : null;
+      const found = [...drive.items.values()].filter(
+        (item) =>
+          item.parent === parent &&
+          (name === undefined || item.name === name) &&
+          (folders === null || item.folder === folders),
+      );
+      if (asked.get('orderBy') === 'createdTime') found.sort((left, right) => left.made - right.made);
+      if (asked.get('orderBy') === 'modifiedTime desc')
+        found.sort((left, right) => right.changed - left.changed);
+      const from = Number(asked.get('pageToken') ?? 0);
+      const size = Number(asked.get('pageSize') ?? 100);
+      return reply(200, {
+        files: found.slice(from, from + size).map(told),
+        nextPageToken: from + size < found.length ? String(from + size) : undefined,
+      });
+    }
+    if (request.method === 'POST' && url.pathname === '/drive/v3/files') {
+      const said = JSON.parse(content.toString('utf8'));
+      return reply(200, told(drive.add(said.name, said.parents[0], true, Buffer.alloc(0))));
+    }
+    if (uploading && asked.get('uploadType') === 'resumable') {
+      drive.sessions.push({
+        existing: request.method === 'PATCH' ? id : null,
+        said: content.length ? JSON.parse(content.toString('utf8')) : {},
+      });
+      return reply(200, '', {
+        Location: `http://${request.headers.host}/upload/session/${drive.sessions.length - 1}`,
+      });
+    }
+    if (request.method === 'PUT' && url.pathname.startsWith('/upload/session/')) {
+      const { existing, said } = drive.sessions[Number(id)];
+      const item = existing
+        ? drive.replace(existing, content)
+        : drive.add(said.name, said.parents[0], false, content);
+      return item ? reply(200, told(item)) : reply(404, { error: { errors: [{ reason: 'notFound' }] } });
+    }
+    if (request.method === 'POST' && url.pathname === '/upload/drive/v3/files') {
+      // Two parts: what is said of the file, and the file.
+      const boundary = Buffer.from(`--${/boundary=(.+)$/.exec(request.headers['content-type'])[1]}`);
+      const first = content.indexOf('\r\n\r\n') + 4;
+      const second = content.indexOf(boundary, first);
+      const said = JSON.parse(content.subarray(first, second - 2).toString('utf8'));
+      const begins = content.indexOf('\r\n\r\n', second) + 4;
+      const ends = content.length - (boundary.length + 6);
+      return reply(200, told(drive.add(said.name, said.parents[0], false, content.subarray(begins, ends))));
+    }
+    if (request.method === 'PATCH' && uploading) {
+      const item = drive.replace(id, content);
+      return item ? reply(200, told(item)) : reply(404, { error: { errors: [{ reason: 'notFound' }] } });
+    }
+    if (request.method === 'GET' && asked.get('alt') === 'media') {
+      const item = drive.items.get(id);
+      return item?.content
+        ? reply(200, item.content)
+        : reply(404, { error: { errors: [{ reason: 'notFound' }] } });
+    }
+    return reply(404, { error: { errors: [{ reason: 'notFound' }] } });
+  } catch (error) {
+    response.destroy(error);
+  }
+});
+await new Promise((done) => driveServer.listen(0, '127.0.0.1', done));
+const driveStandIn = `http://127.0.0.1:${driveServer.address().port}`;
+
 // --- The application ---------------------------------------------------------
 const start = () =>
   spawn(executable, [], {
@@ -249,6 +501,8 @@ const start = () =>
       ...process.env,
       BEVER_DATA_DIR: dataDirectory,
       BEVER_PCLOUD_STAND_IN: standIn,
+      BEVER_WEBDAV_STAND_IN: davStandIn,
+      BEVER_GDRIVE_STAND_IN: driveStandIn,
       BEVER_EVERNOTE_DIR: evernote,
       WEBVIEW2_USER_DATA_FOLDER: profile,
       WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port}`,
@@ -259,7 +513,10 @@ const attach = async (process) => {
   for (let attempt = 0; ; attempt += 1) {
     try {
       const response = await fetch(`http://127.0.0.1:${port}/json/version`);
-      if (response.ok) break;
+      // What answers may be the application that was just left, on its way
+      // out: connecting to it fails, and is tried again with the one that
+      // was started.
+      if (response.ok) return await chromium.connectOverCDP(`http://127.0.0.1:${port}`);
     } catch {
       // Not listening yet.
     }
@@ -267,7 +524,6 @@ const attach = async (process) => {
     if (attempt > 120) throw new Error('The application window did not appear within 60 seconds.');
     await pause(500);
   }
-  return chromium.connectOverCDP(`http://127.0.0.1:${port}`);
 };
 /** Waits for the application to end by itself; returns how long that took. */
 const ended = async (process, within) => {
@@ -365,7 +621,9 @@ try {
   const errors = [];
   page.on('pageerror', (error) => errors.push(error.message));
   let { settings, syncNow, stop, runs } = await openSettings(page);
-  await expect(settings.locator('.setting-ok').first()).toContainText('Connected');
+  await expect(settings.locator('.storage')).toHaveCount(1);
+  await expect(settings.locator('.storage').first()).toContainText('pCloud');
+  await expect(settings.getByRole('button', { name: 'Add pCloud' })).toHaveCount(0);
   await expect(stop).toHaveCount(0);
   check('the application takes the stand-in for pCloud, and no sign-in');
 
@@ -555,6 +813,184 @@ try {
   if (!real) expect(remote.requests - askedBefore).toBe(2);
   check('a picture added to a note and then discarded is not sent, and neither is the note');
 
+  // --- A second storage: the library is whole in each -----------------------
+  if (!withheld.length) {
+    const storages = settings.locator('.storage');
+    await settings.getByRole('button', { name: 'Add WebDAV' }).click();
+    const adding = settings.getByRole('form', { name: 'Add a WebDAV storage' });
+    // An address that would send the password unprotected is not taken,
+    await adding.getByLabel('Address').fill('http://cloud.example.com/dav/');
+    await adding.getByLabel('User name').fill('me');
+    await adding.getByLabel('Password').fill('typed-and-never-sent');
+    await adding.getByRole('button', { name: 'Add storage' }).click();
+    await expect(settings.getByRole('alert')).toContainText('would send the password unprotected');
+    await expect(storages).toHaveCount(1);
+    // and one where no storage is, is said to be that before anything is kept.
+    await adding.getByLabel('Address').fill(`${davStandIn}nowhere`);
+    await adding.getByRole('button', { name: 'Add storage' }).click();
+    await expect(settings.getByRole('alert')).toContainText('There is no folder at that address');
+    await expect(storages).toHaveCount(1);
+    await adding.getByLabel('Address').fill(davStandIn.slice(0, -1));
+    await adding.getByRole('button', { name: 'Add storage' }).click();
+    // Added, its folder is asked for at once: a new one, since no library is there.
+    const davChooser = page.getByRole('dialog', { name: 'Folder in 127.0.0.1' });
+    await expect(davChooser.getByRole('radio', { name: /Start a new library/ })).toBeChecked();
+    await expect(davChooser.locator('.sync-folder-list > button')).toHaveText(['Documents']);
+    await expect(davChooser.getByLabel('Name of the new folder')).toHaveValue('Bever');
+    await davChooser.getByRole('button', { name: 'Start library here' }).click();
+    await expect(davChooser).toHaveCount(0);
+    await expect(storages).toHaveCount(2);
+    await expect(storages.nth(1)).toContainText('127.0.0.1 · me');
+    await expect(storages.nth(1).locator('.sync-folder-line')).toContainText(
+      'Kept in the 127.0.0.1 folder /Bever',
+    );
+    expect(dav.files.has('/Bever/library.json')).toBe(true);
+    // What was typed for a password went nowhere: a stand-in is sent a word of its own.
+    expect([...dav.signIns]).toEqual([`Basic ${Buffer.from('me:stand-in').toString('base64')}`]);
+    await page.screenshot({ path: join(root, 'test-results/native-sync-two-storages.png') });
+    check('a WebDAV server is added once it has taken the sign-in, and is asked for the folder at once');
+
+    // The run goes to both: the first has everything, the second is given it.
+    const davNotes = () => dav.under('/Bever/items').length;
+    let asked = [remote.requests, dav.requests];
+    const filling = await finishRun(page, syncNow);
+    expectSent(filling, expectedNotes);
+    expect(notesThere()).toBe(expectedNotes);
+    expect(davNotes()).toBe(expectedNotes);
+    expect(dav.under('/Bever/blobs').length).toBe(attachmentsThere());
+    await expect(storages.nth(1)).toContainText('Last synchronized');
+    if (!real) {
+      // To the first, the two listings; to the second, a request for each note
+      // and each attachment, where pCloud takes many notes in one.
+      expect(remote.requests - asked[0]).toBe(2);
+      expect(dav.requests - asked[1]).toBeGreaterThan(expectedNotes + attachmentsThere());
+      asked = [remote.requests, dav.requests];
+      expectSent(await finishRun(page, syncNow), 0);
+      expect([remote.requests - asked[0], dav.requests - asked[1]]).toEqual([2, 2]);
+    }
+    await expect(runs.first()).toContainText('127.0.0.1');
+    await expect(runs.nth(1)).toContainText('pCloud');
+    check(
+      `a second storage is given the whole library (${expectedNotes} notes), and a run with nothing to do asks each for its two listings`,
+    );
+
+    // A note that is written goes to each once.
+    await settings.getByRole('button', { name: 'Close settings' }).click();
+    await newNote(page, 'Kept in two places');
+    ({ settings, syncNow, stop, runs } = await openSettings(page));
+    expectSent(await finishRun(page, syncNow), 2);
+    expectedNotes += 1;
+    expect([notesThere(), davNotes()]).toEqual([expectedNotes, expectedNotes]);
+    check('a note that is written goes to each storage once');
+
+    // One storage that refuses does not keep the other from being synchronized.
+    await settings.getByRole('button', { name: 'Close settings' }).click();
+    await newNote(page, 'Written while one storage refused');
+    ({ settings, syncNow, stop, runs } = await openSettings(page));
+    dav.forbidden = true;
+    const before = (await status(page)).runId;
+    await syncNow.click();
+    await expect
+      .poll(
+        async () => {
+          const now = await status(page);
+          return now.runId > before && !now.running;
+        },
+        { timeout: 120000 },
+      )
+      .toBe(true);
+    const refusal = settings.locator('.sync-message.error');
+    await expect(refusal).toContainText('127.0.0.1: ');
+    await expect(refusal).toContainText('does not allow this account to list a folder');
+    await expect(refusal).toContainText('The other storage was synchronized.');
+    expectedNotes += 1;
+    expect([notesThere(), davNotes()]).toEqual([expectedNotes, expectedNotes - 1]);
+    dav.forbidden = false;
+    expectSent(await finishRun(page, syncNow), 1);
+    expect(davNotes()).toBe(expectedNotes);
+    check(
+      'a storage that refuses is named with the reason, the other is synchronized, and the next run catches it up',
+    );
+
+    // Removed, it is forgotten here and left as it is there.
+    const davFiles = dav.files.size;
+    await storages.nth(1).getByRole('button', { name: 'Remove' }).click();
+    const removing = page.getByRole('dialog', { name: 'Stop synchronizing with 127.0.0.1?' });
+    await expect(removing).toContainText('Nothing is removed there');
+    await removing.getByRole('button', { name: 'Remove' }).click();
+    await expect(storages).toHaveCount(1);
+    await expect(settings.getByRole('button', { name: 'Add WebDAV' })).toBeVisible();
+    asked = [remote.requests, dav.requests];
+    expectSent(await finishRun(page, syncNow), 0);
+    if (!real) expect(remote.requests - asked[0]).toBe(2);
+    expect(dav.requests - asked[1]).toBe(0);
+    expect(dav.files.size).toBe(davFiles);
+    check('a storage that is removed is asked nothing more, and nothing is removed there');
+
+    // --- Google Drive as a storage ------------------------------------------
+    await settings.getByRole('button', { name: 'Add Google Drive' }).click();
+    await expect(settings.getByText('cannot see anything else that is there')).toBeVisible();
+    await settings.getByRole('button', { name: 'Connect Google Drive' }).click();
+    // Signed in, its folder is asked for at once. Google shows an application
+    // the folders it made, and it has made none: a new library is offered.
+    const driveChooser = page.getByRole('dialog', { name: 'Folder in Google Drive' });
+    await expect(driveChooser.locator('.sync-folder-note')).toContainText(
+      'Google shows Bever the folders that Bever made',
+    );
+    await expect(driveChooser.getByRole('radio', { name: /Start a new library/ })).toBeChecked();
+    await expect(driveChooser.getByLabel('Name of the new folder')).toHaveValue('Bever');
+    await driveChooser.getByRole('button', { name: 'Start library here' }).click();
+    await expect(driveChooser).toHaveCount(0);
+    await expect(storages).toHaveCount(2);
+    await expect(storages.nth(1)).toContainText('Google Drive · someone@example.com');
+    await expect(storages.nth(1).locator('.sync-folder-line')).toContainText(
+      'Kept in the Google Drive folder /Bever',
+    );
+    await expect(settings.getByRole('button', { name: 'Add Google Drive' })).toHaveCount(0);
+    expect(drive.under('/Bever').map((item) => item.name)).toEqual(['library.json']);
+    // No sign-in was made or sent: a stand-in is sent a word of its own.
+    expect([...drive.signIns]).toEqual(['grant_type=refresh_token&refresh_token=stand-in']);
+
+    const driveNotes = () => drive.under('/Bever/items').length;
+    asked = [remote.requests, drive.requests];
+    const toDrive = await finishRun(page, syncNow);
+    expectSent(toDrive, expectedNotes);
+    expect(driveNotes()).toBe(expectedNotes);
+    expect(drive.under('/Bever/blobs').length).toBe(attachmentsThere());
+    // The large attachments were announced and then sent; the small ones
+    // went with their names in one request each.
+    expect(drive.sessions.length).toBe(LARGE);
+    // Nothing was made twice.
+    const named = [...drive.items.values()].map((item) => `${item.parent}/${item.name}`);
+    expect(new Set(named).size).toBe(named.length);
+    if (!real) {
+      expect(remote.requests - asked[0]).toBe(2);
+      asked = [remote.requests, drive.requests];
+      expectSent(await finishRun(page, syncNow), 0);
+      // To pCloud the two listings. To Google Drive two requests before
+      // them: for a token, and to find the folder, which is known there
+      // by an identifier and not by where it is.
+      expect([remote.requests - asked[0], drive.requests - asked[1]]).toEqual([2, 4]);
+    }
+    await page.screenshot({ path: join(root, 'test-results/native-sync-google-drive.png') });
+    check(
+      `Google Drive is added by its sign-in and given the whole library (${expectedNotes} notes), each thing once`,
+    );
+
+    const driveFiles = drive.items.size;
+    await storages.nth(1).getByRole('button', { name: 'Remove' }).click();
+    await page
+      .getByRole('dialog', { name: 'Stop synchronizing with Google Drive?' })
+      .getByRole('button', { name: 'Remove' })
+      .click();
+    await expect(storages).toHaveCount(1);
+    asked = [remote.requests, drive.requests];
+    expectSent(await finishRun(page, syncNow), 0);
+    expect(drive.requests - asked[1]).toBe(0);
+    expect(drive.items.size).toBe(driveFiles);
+    check('Google Drive, removed, is asked nothing more, and nothing is removed there');
+  }
+
   // --- A run that pCloud refuses says why, and the next one finishes --------
   await settings.getByRole('button', { name: 'Close settings' }).click();
   await newNote(page, 'Written while the storage was full');
@@ -693,6 +1129,10 @@ try {
   }
   server.closeAllConnections();
   server.close();
+  davServer.closeAllConnections();
+  davServer.close();
+  driveServer.closeAllConnections();
+  driveServer.close();
   await pause(1500);
   rmSync(work, { recursive: true, force: true, maxRetries: 5, retryDelay: 400 });
 }

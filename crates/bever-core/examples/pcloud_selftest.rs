@@ -25,6 +25,7 @@ use bever_core::{
     models::{Note, SaveNote, SyncReport},
     pcloud::{PCloudClient, PCloudCredentials},
     sync::{
+        destination::FIRST,
         folder::{choose, look, Choice},
         sync_with_remote, Listing, RemoteFile, RemoteStore, SyncOptions, TransferMetrics,
     },
@@ -617,22 +618,25 @@ fn two_libraries(
     }
     let his_folder = format!("{base}/Bever");
     let her_folder = format!("{base}/Her notes");
-    choose(&his.library, &client, &his_folder, Choice::New)?;
+    choose(&his.library, &client, FIRST, &his_folder, Choice::New)?;
     check(
-        choose(&hers.library, &client, &his_folder, Choice::New)
+        choose(&hers.library, &client, FIRST, &his_folder, Choice::New)
             .is_err_and(|error| error.to_string().contains("already holds a library")),
         "a folder that holds a library is not taken for a second one",
         failures,
     );
-    choose(&hers.library, &client, &her_folder, Choice::New)?;
-    let shown = look(&hers.library, &client, base)?;
+    choose(&hers.library, &client, FIRST, &her_folder, Choice::New)?;
+    let shown = look(&hers.library, &client, FIRST, base)?;
     check(
         shown.folders == ["Bever", "Her notes"] && !shown.holds_library,
         "the folders are listed for choosing, in the order names are read in",
         failures,
     );
     let sync = |device: &Device, label: &str| -> Result<SyncReport> {
-        let folder = device.library.sync_folder()?.expect("a folder was chosen");
+        let folder = device
+            .library
+            .sync_folder(FIRST)?
+            .expect("a folder was chosen");
         device.sync(credentials, &folder, label)
     };
     sync(&his, "his library, first run")?;
@@ -656,13 +660,19 @@ fn two_libraries(
         failures,
     );
 
-    let found = look(&his_phone.library, &client, &his_folder)?;
+    let found = look(&his_phone.library, &client, FIRST, &his_folder)?;
     check(
         found.holds_library && !found.ours && found.folders.is_empty(),
         "the folder says that it holds a library, to a device that does not know it",
         failures,
     );
-    choose(&his_phone.library, &client, &his_folder, Choice::Existing)?;
+    choose(
+        &his_phone.library,
+        &client,
+        FIRST,
+        &his_folder,
+        Choice::Existing,
+    )?;
     let joined = sync(&his_phone, "another device joins his library")?;
     let titles = his_phone
         .library
@@ -676,8 +686,8 @@ fn two_libraries(
         failures,
     );
     check(
-        look(&his_phone.library, &client, &his_folder)?.ours
-            && !look(&hers.library, &client, &his_folder)?.ours,
+        look(&his_phone.library, &client, FIRST, &his_folder)?.ours
+            && !look(&hers.library, &client, FIRST, &his_folder)?.ours,
         "a folder is known for the one a device synchronizes with, and for another",
         failures,
     );
@@ -696,7 +706,7 @@ fn two_libraries(
         "and is not made again; the notes on the device are as they were",
         failures,
     );
-    choose(&hers.library, &client, &her_folder, Choice::New)?;
+    choose(&hers.library, &client, FIRST, &her_folder, Choice::New)?;
     let again = sync(&hers, "her library, started anew")?;
     check(
         again.pushed == 2 && notes_in(&her_folder)? == 2,

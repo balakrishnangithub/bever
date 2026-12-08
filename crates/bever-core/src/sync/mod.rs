@@ -12,6 +12,11 @@
 //! A run can be stopped at any moment ([`Cancel`]), and it keeps a record of
 //! itself in the library ([`SyncRun`]), so that what happened to a run that
 //! nobody watched can be read afterwards.
+//!
+//! A library can be kept in several storages. A run is with one of them
+//! ([`SyncOptions::destination`]), and what it learns is kept under that
+//! storage's name; see [`destination`].
+pub mod destination;
 pub mod folder;
 mod history;
 mod metadata;
@@ -32,6 +37,7 @@ use std::{
 
 use chrono::Utc;
 
+pub use destination::Destination;
 pub use history::{RunOutcome, SyncRun};
 pub(crate) use notes::mark_needs_push;
 pub use remote::{Listing, RemoteFile, RemoteStore, TransferMetrics};
@@ -77,6 +83,9 @@ impl Cancel {
 
 #[derive(Debug, Clone)]
 pub struct SyncOptions {
+    /// Which of the library's storages the run is with; see
+    /// [`destination`].
+    pub destination: String,
     /// Absolute remote folder holding this library, without a trailing slash.
     pub remote_root: String,
     /// Stops the run when set.
@@ -86,19 +95,22 @@ pub struct SyncOptions {
 impl Default for SyncOptions {
     fn default() -> Self {
         Self {
+            destination: destination::FIRST.to_owned(),
             remote_root: DEFAULT_REMOTE_ROOT.to_owned(),
             cancel: Cancel::new(),
         }
     }
 }
 
-/// Remote paths of one synchronized library.
+/// Remote paths of one synchronized library, and which of the library's
+/// storages they are at.
 pub(crate) struct Layout {
     pub(crate) root: String,
+    pub(crate) destination: String,
 }
 
 impl Layout {
-    fn new(root: &str) -> Result<Self> {
+    fn new(destination: &str, root: &str) -> Result<Self> {
         if !folder::is_folder_path(root) {
             return Err(BeverError::Invalid(format!(
                 "invalid remote folder: {root}"
@@ -106,6 +118,7 @@ impl Layout {
         }
         Ok(Self {
             root: root.to_owned(),
+            destination: destination.to_owned(),
         })
     }
 
@@ -204,14 +217,14 @@ pub fn sync_with_remote(
     options: &SyncOptions,
     progress: impl FnMut(SyncProgress),
 ) -> Result<SyncReport> {
-    let layout = Layout::new(&options.remote_root)?;
+    let layout = Layout::new(&options.destination, &options.remote_root)?;
     let mut callback = progress;
     let mut progress = Progress {
         callback: &mut callback,
         remote,
         started: Instant::now(),
         cancel: &options.cancel,
-        record: history::Recorder::begin(library),
+        record: history::Recorder::begin(library, &options.destination),
     };
     let mut report = SyncReport::default();
     let result = run(library, remote, &layout, &mut report, &mut progress);
@@ -243,6 +256,7 @@ fn run(
     progress: &mut Progress<'_>,
 ) -> Result<()> {
     progress.check()?;
+    destination::ensure(&library.connection.lock(), &layout.destination)?;
     progress.emit("preparing", "Connecting and preparing sync folders", 0, 0);
     // The folders are there on every run but the first, and the listing that
     // a run needs anyway says so. Only a missing one is made. The same
@@ -285,7 +299,12 @@ fn run(
     progress.emit("finalizing", "Finishing synchronization", 0, 0);
     library.optimize()?;
     report.synced_at = Utc::now().timestamp_millis();
-    library.set_setting("last_sync_at", &report.synced_at.to_string())?;
+    destination::keep(
+        &library.connection.lock(),
+        &layout.destination,
+        destination::Kept::LastSync,
+        Some(&report.synced_at.to_string()),
+    )?;
     Ok(())
 }
 

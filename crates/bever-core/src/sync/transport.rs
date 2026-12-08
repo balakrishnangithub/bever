@@ -29,7 +29,11 @@ use std::{
     time::{Duration, Instant},
 };
 
-use reqwest::blocking::{Client, RequestBuilder, Response};
+use reqwest::{
+    blocking::{Client, RequestBuilder, Response},
+    header::HeaderMap,
+    Method,
+};
 
 use super::{Cancel, TransferMetrics};
 use crate::error::{BeverError, Result};
@@ -113,6 +117,11 @@ impl Transport {
         self.http.post(url)
     }
 
+    /// A request of a kind the service has besides the usual ones.
+    pub(crate) fn request(&self, method: Method, url: &str) -> RequestBuilder {
+        self.http.request(method, url)
+    }
+
     pub(crate) fn metrics(&self) -> TransferMetrics {
         TransferMetrics {
             network_ms: self.metrics.network_ms.load(Ordering::Relaxed),
@@ -146,6 +155,41 @@ impl Transport {
             .bytes_downloaded
             .fetch_add(body.len() as u64, Ordering::Relaxed);
         Ok(body.to_vec())
+    }
+
+    /// Makes a small request and returns its answer whatever it says, for
+    /// a service that answers in the words of HTTP: with it, that a folder
+    /// is not there, or is there already, is an answer and no failure. An
+    /// answer that may be another the next time (too many requests, a
+    /// server in trouble) is the failure it is for every request.
+    pub(crate) fn exchange(&self, request: RequestBuilder) -> Result<Answer> {
+        let (metrics, service) = (Arc::clone(&self.metrics), self.service);
+        let request = request.timeout(API_TIMEOUT);
+        let answer = self.apart(move || answer(send_any(&metrics, service, request)?))?;
+        self.metrics
+            .bytes_downloaded
+            .fetch_add(answer.body.len() as u64, Ordering::Relaxed);
+        Ok(answer)
+    }
+
+    /// [`Transport::upload`], with the answer whatever it says; see
+    /// [`Transport::exchange`].
+    pub(crate) fn upload_exchange(
+        &self,
+        request: RequestBuilder,
+        size: u64,
+        local: &LocalFailure,
+    ) -> Result<Answer> {
+        let (metrics, service) = (Arc::clone(&self.metrics), self.service);
+        let request = request.timeout(transfer_timeout(size));
+        let local = local.clone();
+        self.apart(move || {
+            let sent = send_any(&metrics, service, request);
+            if let Some(error) = local.take() {
+                return Err(BeverError::Io(error));
+            }
+            answer(sent?)
+        })
     }
 
     /// Sends a request that carries `size` bytes and returns the body of
@@ -183,13 +227,45 @@ impl Transport {
         size: u64,
         sink: &mut dyn FnMut(&mut dyn Read) -> Result<()>,
     ) -> Result<()> {
+        self.fetch_with(request, size, sink, false)
+    }
+
+    /// [`Transport::fetch`], of a file that a listing of the service named.
+    /// A service that then says it has no such file (HTTP 404) is not taken
+    /// at its word at once: one that keeps its files in several places may
+    /// name a file before every place has it. That passes, and the request
+    /// is one to make again.
+    pub(crate) fn fetch_listed(
+        &self,
+        request: RequestBuilder,
+        size: u64,
+        sink: &mut dyn FnMut(&mut dyn Read) -> Result<()>,
+    ) -> Result<()> {
+        self.fetch_with(request, size, sink, true)
+    }
+
+    fn fetch_with(
+        &self,
+        request: RequestBuilder,
+        size: u64,
+        sink: &mut dyn FnMut(&mut dyn Read) -> Result<()>,
+        listed: bool,
+    ) -> Result<()> {
         self.cancel.check()?;
         let request = request.timeout(transfer_timeout(size));
         let (metrics, service) = (Arc::clone(&self.metrics), self.service);
         let cancel = self.cancel.clone();
         let (sender, pieces) = mpsc::sync_channel(4);
         thread::spawn(move || {
-            let mut response = match send(&metrics, service, request) {
+            let answered = send_any(&metrics, service, request).and_then(|response| {
+                if listed && response.status().as_u16() == 404 {
+                    return Err(BeverError::Network(format!(
+                        "{service} does not have a file that it listed (HTTP 404); it may not be there yet"
+                    )));
+                }
+                accepted(service, response)
+            });
+            let mut response = match answered {
                 Ok(response) => response,
                 Err(error) => {
                     let _ = sender.send(Piece::Failed(error));
@@ -310,6 +386,28 @@ impl Transport {
     }
 }
 
+/// What a service answered a request with.
+pub(crate) struct Answer {
+    pub(crate) status: u16,
+    headers: HeaderMap,
+    pub(crate) body: Vec<u8>,
+}
+
+impl Answer {
+    /// What the answer says under a name, when it is said in letters.
+    pub(crate) fn header(&self, name: &str) -> Option<&str> {
+        self.headers.get(name)?.to_str().ok()
+    }
+}
+
+fn answer(response: Response) -> Result<Answer> {
+    Ok(Answer {
+        status: response.status().as_u16(),
+        headers: response.headers().clone(),
+        body: response.bytes()?.to_vec(),
+    })
+}
+
 /// What went wrong with a local file while it was being sent, if anything.
 #[derive(Clone, Default)]
 pub(crate) struct LocalFailure(Arc<Mutex<Option<io::Error>>>);
@@ -407,6 +505,34 @@ impl Read for Incoming<'_> {
 /// Sends a request and sorts its answer by what HTTP says of it: an answer
 /// to work with, a refusal, or something that may pass.
 fn send(metrics: &Metrics, service: &str, request: RequestBuilder) -> Result<Response> {
+    accepted(service, send_any(metrics, service, request)?)
+}
+
+/// An answer to work with, or the refusal it is.
+fn accepted(service: &str, response: Response) -> Result<Response> {
+    let status = response.status();
+    if status.is_server_error() {
+        return Err(BeverError::Network(format!(
+            "{service} could not answer (HTTP {})",
+            status.as_u16()
+        )));
+    }
+    if !status.is_success() {
+        return Err(BeverError::Remote(format!(
+            "{service} refused the request (HTTP {})",
+            status.as_u16()
+        )));
+    }
+    Ok(response)
+}
+
+/// HTTP's word for a storage that is full. It is a server's error by its
+/// number, and no trouble of the server that passes.
+const STORAGE_FULL: u16 = 507;
+
+/// Sends a request and returns its answer, unless that is one that may be
+/// another the next time.
+fn send_any(metrics: &Metrics, service: &str, request: RequestBuilder) -> Result<Response> {
     let started = Instant::now();
     let response = request.send();
     metrics.remote_requests.fetch_add(1, Ordering::Relaxed);
@@ -422,15 +548,9 @@ fn send(metrics: &Metrics, service: &str, request: RequestBuilder) -> Result<Res
             "{service} takes no more requests from this device for now (HTTP 429, too many requests)"
         )));
     }
-    if status.is_server_error() {
+    if status.is_server_error() && status.as_u16() != STORAGE_FULL {
         return Err(BeverError::Network(format!(
             "{service} could not answer (HTTP {})",
-            status.as_u16()
-        )));
-    }
-    if !status.is_success() {
-        return Err(BeverError::Remote(format!(
-            "{service} refused the request (HTTP {})",
             status.as_u16()
         )));
     }
@@ -452,9 +572,12 @@ pub(crate) mod testing {
         thread,
     };
 
-    /// The first line's path of a request, and the length of its body.
+    /// The kind and path of a request from its first line, all that
+    /// precedes its body, and the length of its body.
     pub(crate) struct Asked {
+        pub(crate) method: String,
         pub(crate) path: String,
+        pub(crate) head: String,
         pub(crate) length: u64,
     }
 
@@ -488,14 +611,20 @@ pub(crate) mod testing {
             head.push(byte[0]);
         }
         let head = String::from_utf8_lossy(&head).into_owned();
-        let path = head.lines().next()?.split(' ').nth(1)?.to_owned();
+        let mut first = head.lines().next()?.split(' ');
+        let (method, path) = (first.next()?.to_owned(), first.next()?.to_owned());
         let length = head
             .lines()
             .filter_map(|line| line.split_once(':'))
             .find(|(name, _)| name.eq_ignore_ascii_case("content-length"))
             .and_then(|(_, value)| value.trim().parse().ok())
             .unwrap_or(0);
-        Some(Asked { path, length })
+        Some(Asked {
+            method,
+            path,
+            head,
+            length,
+        })
     }
 
     /// Takes the body of a request and returns it.
@@ -506,9 +635,23 @@ pub(crate) mod testing {
     }
 
     pub(crate) fn respond(stream: &mut TcpStream, status: u16, content: &[u8]) {
+        respond_with(stream, status, &[], content);
+    }
+
+    /// Answers, saying more than the content under names of its own.
+    pub(crate) fn respond_with(
+        stream: &mut TcpStream,
+        status: u16,
+        said: &[(&str, &str)],
+        content: &[u8],
+    ) {
+        let said = said
+            .iter()
+            .map(|(name, value)| format!("{name}: {value}\r\n"))
+            .collect::<String>();
         let _ = write!(
             stream,
-            "HTTP/1.1 {status} Answer\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            "HTTP/1.1 {status} Answer\r\n{said}Content-Length: {}\r\nConnection: close\r\n\r\n",
             content.len()
         );
         let _ = stream.write_all(content);

@@ -191,7 +191,10 @@ const attach = async (process) => {
   for (let attempt = 0; ; attempt += 1) {
     try {
       const response = await fetch(`http://127.0.0.1:${port}/json/version`);
-      if (response.ok) break;
+      // What answers may be the application that was just left, on its way
+      // out: connecting to it fails, and is tried again with the one that
+      // was started.
+      if (response.ok) return await chromium.connectOverCDP(`http://127.0.0.1:${port}`);
     } catch {
       // Not listening yet.
     }
@@ -199,7 +202,6 @@ const attach = async (process) => {
     if (attempt > 120) throw new Error('The application window did not appear within 60 seconds.');
     await new Promise((done) => setTimeout(done, 500));
   }
-  return chromium.connectOverCDP(`http://127.0.0.1:${port}`);
 };
 /** Entries of Windows Credential Manager that belong to Bever. */
 const savedLogins = () =>
@@ -415,6 +417,9 @@ try {
 
   // A new note, saved through the Rust core.
   const before = await total();
+  // The window is in front, so that the key goes to it: with a library that
+  // has nothing to click on, nothing has yet brought it there.
+  await page.bringToFront();
   await page.keyboard.press('Control+n');
   await page.getByLabel('Note title').fill('Native smoke note');
   await page.locator('.note-prose').click();

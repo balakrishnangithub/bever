@@ -10,6 +10,7 @@ import type {
   NoteSummary,
   Overview,
   PCloudStatus,
+  StorageStatus,
   Resource,
   SaveNote,
   SavedNote,
@@ -89,9 +90,7 @@ const disconnected: PCloudStatus = {
   connected: false,
   email: null,
   hostname: 'api.pcloud.com',
-  lastSyncAt: null,
   authorizationPending: false,
-  folder: null,
 };
 
 function addDemo(note: Note) {
@@ -1158,6 +1157,7 @@ let syncTimer = 0;
 function pastRun(startedAgo: number, lasted: number, rest: Partial<SyncRun>): SyncRun {
   const startedAt = Date.now() - startedAgo;
   return {
+    destination: 'pcloud',
     startedAt,
     activeAt: startedAt + lasted,
     endedAt: startedAt + lasted,
@@ -1214,9 +1214,8 @@ const syncRuns: SyncRun[] = demoSync
 // another person's further in, and folders that hold other things. With
 // `?demoSync=unsettled` no folder is chosen yet, as on a device that was
 // just connected.
-let demoSyncFolder: string | null =
-  new URLSearchParams(window.location.search).get('demoSync') === 'unsettled' ? null : '/Bever';
-const demoFolders = new Map<string, { folders: string[]; files: boolean; library: boolean }>([
+type DemoFolders = Map<string, { folders: string[]; files: boolean; library: boolean }>;
+const demoFolders: DemoFolders = new Map([
   ['/', { folders: ['Photos', 'Family', 'Documents', 'Bever'], files: true, library: false }],
   ['/Bever', { folders: ['items', 'blobs'], files: true, library: true }],
   ['/Documents', { folders: ['Taxes', 'Work'], files: true, library: false }],
@@ -1230,7 +1229,96 @@ const demoFolders = new Map<string, { folders: string[]; files: boolean; library
   ['/Photos/2026', { folders: [], files: true, library: false }],
 ]);
 
-function lookAtDemoFolder(path: string): SyncFolderView {
+// The storages of the library that only pretends: pCloud, and whatever
+// WebDAV server is added, which is given a few folders of its own.
+const demoStorages: StorageStatus[] = demoSync
+  ? [
+      {
+        id: 'pcloud',
+        service: 'pcloud',
+        label: 'pCloud',
+        account: 'someone@example.com',
+        connected: true,
+        folder: new URLSearchParams(window.location.search).get('demoSync') === 'unsettled' ? null : '/Bever',
+        // The runs that are told of were runs with the folder there was.
+        lastSyncAt: syncRuns[0]?.endedAt ?? null,
+      },
+    ]
+  : [];
+const demoTrees = new Map<string, DemoFolders>([['pcloud', demoFolders]]);
+
+function demoStorage(id: string): { storage: StorageStatus; folders: DemoFolders } {
+  const storage = demoStorages.find((candidate) => candidate.id === id);
+  const folders = demoTrees.get(id);
+  if (!storage || !folders) throw new Error("That storage is not one of this library's");
+  return { storage, folders };
+}
+
+function addDemoWebdav(address: string, user: string, password: string): StorageStatus {
+  if (!demoSync) return nativeOnly('Adding a storage')();
+  let server: URL;
+  try {
+    server = new URL(address);
+  } catch {
+    throw new Error('The address is not one: it begins with https:// and names a server');
+  }
+  if (server.protocol !== 'https:')
+    throw new Error(
+      'The address begins with http://, which would send the password unprotected. That is taken only for a device on the local network; use https:// for this one',
+    );
+  if (password === 'wrong')
+    throw new Error(
+      'The WebDAV server did not take the user name or the password. Where the account signs in in two steps, the server gives a password of its own for programs such as this one.',
+    );
+  const id = `webdav-${demoStorages.length}`;
+  const storage: StorageStatus = {
+    id,
+    service: 'webdav',
+    label: server.hostname,
+    account: user,
+    connected: true,
+    folder: null,
+    lastSyncAt: null,
+  };
+  demoStorages.push(storage);
+  demoTrees.set(
+    id,
+    new Map([
+      ['/', { folders: ['Documents', 'Music'], files: false, library: false }],
+      ['/Documents', { folders: [], files: true, library: false }],
+      ['/Music', { folders: [], files: true, library: false }],
+    ]),
+  );
+  return structuredClone(storage);
+}
+
+function addDemoGoogleDrive(): StorageStatus {
+  if (!demoSync) return nativeOnly('Connecting Google Drive')();
+  const storage: StorageStatus = {
+    id: 'gdrive',
+    service: 'gdrive',
+    label: 'Google Drive',
+    account: 'someone@gmail.com',
+    connected: true,
+    folder: null,
+    lastSyncAt: null,
+  };
+  demoStorages.push(storage);
+  // Google shows an application the folders it made, and it has made none.
+  demoTrees.set('gdrive', new Map([['/', { folders: [], files: false, library: false }]]));
+  return structuredClone(storage);
+}
+
+function removeDemoStorage(id: string): StorageStatus[] {
+  const at = demoStorages.findIndex((storage) => storage.id === id);
+  if (at >= 0) demoStorages.splice(at, 1);
+  demoTrees.delete(id);
+  return structuredClone(demoStorages);
+}
+
+function lookAtDemoFolder(id: string, path: string): SyncFolderView {
+  const { storage, folders: demoFolders } = demoStorage(id);
+  const demoSyncFolder = storage.folder;
   const folder = demoFolders.get(path);
   if (!folder) throw new Error(`There is no folder ${path}`);
   return {
@@ -1245,19 +1333,13 @@ function lookAtDemoFolder(path: string): SyncFolderView {
 }
 
 function demoPcloudStatus(): PCloudStatus {
-  return demoSync
-    ? {
-        ...disconnected,
-        connected: true,
-        email: 'someone@example.com',
-        // The runs that are told of were runs with the folder there was.
-        lastSyncAt: demoSyncFolder === '/Bever' ? (syncRuns[0]?.endedAt ?? null) : null,
-        folder: demoSyncFolder,
-      }
+  return demoStorages.some((storage) => storage.service === 'pcloud')
+    ? { ...disconnected, connected: true, email: 'someone@example.com' }
     : { ...disconnected };
 }
 
-function chooseDemoFolder(path: string, existing: boolean): PCloudStatus {
+function chooseDemoFolder(id: string, path: string, existing: boolean): StorageStatus[] {
+  const { storage, folders: demoFolders } = demoStorage(id);
   const there = demoFolders.get(path);
   if (existing) {
     if (!there?.library) throw new Error(`${path} does not hold a library`);
@@ -1276,8 +1358,10 @@ function chooseDemoFolder(path: string, existing: boolean): PCloudStatus {
     if (!there) above.folders.push(path.slice(cut + 1));
     demoFolders.set(path, { folders: [], files: true, library: true });
   }
-  demoSyncFolder = path;
-  return demoPcloudStatus();
+  // What was known of the folder before is not true of this one.
+  if (storage.folder !== path) storage.lastSyncAt = null;
+  storage.folder = path;
+  return structuredClone(demoStorages);
 }
 
 function publishSync() {
@@ -1843,13 +1927,17 @@ export const browserApi: BeverApi = {
   syncStatus: demo((): SyncStatus => structuredClone(syncState)),
   stopSync: demo(stopDemoSync),
   syncHistory: demo((): SyncRun[] => structuredClone(syncRuns)),
+  storages: demo(() => structuredClone(demoStorages)),
+  addWebdavStorage: demo(addDemoWebdav),
+  connectGoogleDrive: demo(addDemoGoogleDrive),
+  cancelGoogleConnect: demo(() => undefined),
+  removeStorage: demo(removeDemoStorage),
   lookAtSyncFolder: demo(lookAtDemoFolder),
   chooseSyncFolder: demo(chooseDemoFolder),
   pcloudStatus: demo(demoPcloudStatus),
   connectPcloud: demo((): PCloudStatus => nativeOnly('pCloud connection')()),
   cancelPcloudConnect: demo(() => ({ ...disconnected })),
   connectPcloudToken: demo((): PCloudStatus => nativeOnly('pCloud connection')()),
-  disconnectPcloud: demo(() => ({ ...disconnected })),
   // The demonstration keeps its notes in memory: starting again removes them.
   eraseLocalData: demo(() => {
     try {

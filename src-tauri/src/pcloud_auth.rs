@@ -1,4 +1,6 @@
 //! Connecting to pCloud: browser sign-in, manual token entry, and status.
+//! Once connected, pCloud is one of the library's storages (`storage.rs`);
+//! what is here is its sign-in alone.
 //!
 //! Desktop sign-in uses pCloud's token flow with a loopback redirect. The
 //! browser lands on a page served from `127.0.0.1`, which hands the token to
@@ -19,6 +21,7 @@ use bever_core::pcloud::DEFAULT_REDIRECT_URI;
 use bever_core::{
     error::{BeverError, Result as BeverResult},
     pcloud::{PCloudClient, PCloudCredentials, DEFAULT_CLIENT_ID},
+    sync::destination::FIRST,
     Library,
 };
 use serde::Serialize;
@@ -44,13 +47,10 @@ const SIGN_IN_TIMEOUT: Duration = Duration::from_secs(300);
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct PCloudStatus {
-    connected: bool,
-    email: Option<String>,
+    pub(crate) connected: bool,
+    pub(crate) email: Option<String>,
     hostname: String,
-    last_sync_at: Option<i64>,
     authorization_pending: bool,
-    /// The folder this library is kept in there, once that is settled.
-    folder: Option<String>,
 }
 
 #[tauri::command]
@@ -102,11 +102,7 @@ pub(crate) fn pcloud_status_inner(library: &Library) -> BeverResult<PCloudStatus
             connected: true,
             email: None,
             hostname: base,
-            last_sync_at: library
-                .setting("last_sync_at")?
-                .and_then(|value| value.parse().ok()),
             authorization_pending: false,
-            folder: library.sync_folder()?,
         });
     }
     let hostname = library
@@ -117,14 +113,10 @@ pub(crate) fn pcloud_status_inner(library: &Library) -> BeverResult<PCloudStatus
         email: library
             .setting("pcloud_email")?
             .filter(|email| !email.is_empty()),
-        last_sync_at: library
-            .setting("last_sync_at")?
-            .and_then(|value| value.parse().ok()),
         hostname,
         authorization_pending: library
             .setting("pcloud_oauth_state")?
             .is_some_and(|state| !state.is_empty()),
-        folder: library.sync_folder()?,
     })
 }
 
@@ -167,7 +159,7 @@ pub(crate) async fn connect_pcloud(app: AppHandle) -> Result<PCloudStatus, Strin
         // pCloud has already authorized this token. Completing the connection
         // must not depend on a further, optional profile request.
         save_credentials(&state.library, &credentials, None)?;
-        status_for_saved_credentials(&state.library, &credentials, None)
+        Ok(status_for_saved_credentials(&credentials, None))
     })
     .await?;
     let _ = app.emit("bever:pcloud-status", &status);
@@ -213,21 +205,19 @@ pub(crate) async fn connect_pcloud_token(
         // Proves the token works in this region before it is stored.
         let email = PCloudClient::new(credentials.clone())?.user_email()?;
         save_credentials(&state.library, &credentials, email.as_deref())?;
-        status_for_saved_credentials(&state.library, &credentials, email)
+        Ok(status_for_saved_credentials(&credentials, email))
     })
     .await
 }
 
-#[tauri::command]
-pub(crate) async fn disconnect_pcloud(app: AppHandle) -> Result<PCloudStatus, String> {
-    blocking(&app, |_, state| {
-        not_with_a_stand_in()?;
-        delete_access_token()?;
-        state.library.set_setting("pcloud_email", "")?;
-        state.library.set_setting("pcloud_oauth_state", "")?;
-        pcloud_status_inner(&state.library)
-    })
-    .await
+/// Removes the sign-in from this device: called when pCloud stops being
+/// one of the library's storages.
+pub(crate) fn forget(library: &Library) -> BeverResult<()> {
+    not_with_a_stand_in()?;
+    delete_access_token()?;
+    library.set_setting("pcloud_email", "")?;
+    library.set_setting("pcloud_oauth_state", "")?;
+    Ok(())
 }
 
 pub(crate) fn save_credentials(
@@ -251,24 +241,27 @@ pub(crate) fn save_credentials(
     library.set_setting("pcloud_hostname", &credentials.hostname)?;
     library.set_setting("pcloud_email", email.unwrap_or(""))?;
     library.set_setting("pcloud_oauth_state", "")?;
+    // Connected, it is one of the library's storages. What is known of it
+    // from before, when it was one already, stays.
+    library.add_sync_destination(
+        FIRST,
+        crate::storage::PCLOUD,
+        "pCloud",
+        &serde_json::json!({}),
+    )?;
     Ok(())
 }
 
 pub(crate) fn status_for_saved_credentials(
-    library: &Library,
     credentials: &PCloudCredentials,
     email: Option<String>,
-) -> BeverResult<PCloudStatus> {
-    Ok(PCloudStatus {
+) -> PCloudStatus {
+    PCloudStatus {
         connected: true,
         email,
         hostname: credentials.hostname.clone(),
-        last_sync_at: library
-            .setting("last_sync_at")?
-            .and_then(|value| value.parse().ok()),
         authorization_pending: false,
-        folder: library.sync_folder()?,
-    })
+    }
 }
 
 pub(crate) fn load_credentials(library: &Library) -> BeverResult<PCloudCredentials> {
