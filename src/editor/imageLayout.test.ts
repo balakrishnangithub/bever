@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { readImageLayout, withImageLayout, withNaturalSize } from './imageLayout';
+import { readImageLayout, withDrawnSize, withImageLayout, withNaturalSize } from './imageLayout';
 
 describe('image size and placement as Evernote records them', () => {
   it('reads a width in pixels, the alignment, and the proportions', () => {
@@ -98,5 +98,40 @@ describe('a picture whose own size has changed', () => {
       height: null,
       style: '--en-naturalWidth:300; --en-naturalHeight:120;',
     });
+  });
+});
+
+describe('a sketch, whose picture has more pixels than the sketch is wide', () => {
+  it('is shown as wide as it was drawn when it is new', () => {
+    expect(withDrawnSize({}, { width: 900, height: 360 }, { width: 300, before: null })).toEqual({
+      width: '300px',
+      height: null,
+      style: '--en-naturalWidth:900; --en-naturalHeight:360;',
+    });
+  });
+
+  it('keeps the scale it was shown at when more is drawn, whatever its picture had for pixels', () => {
+    // Saved one to one by an earlier version, and never given a width.
+    expect(
+      withDrawnSize(
+        { style: '--en-naturalWidth:300; --en-naturalHeight:120;' },
+        { width: 1200, height: 360 },
+        { width: 400, before: 300 },
+      ).width,
+    ).toBe('400px');
+    // Made half as wide in the note by hand: it stays at half.
+    expect(
+      withDrawnSize(
+        { width: '150px', style: '--en-naturalWidth:900; --en-naturalHeight:360;' },
+        { width: 1200, height: 360 },
+        { width: 400, before: 300 },
+      ),
+    ).toEqual({ width: '200px', height: null, style: '--en-naturalWidth:1200; --en-naturalHeight:360;' });
+  });
+
+  it('keeps a width in percent', () => {
+    expect(
+      withDrawnSize({ width: '60%' }, { width: 900, height: 360 }, { width: 300, before: 300 }).width,
+    ).toBe('60%');
   });
 });

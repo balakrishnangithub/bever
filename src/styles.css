@@ -5706,3 +5706,66 @@ span.stack-toggle {
   font-size: 12px;
   line-height: 1.5;
 }
+
+/* What a finger presses is at least 24 high and wide, and a place to type in
+   fills the box it is drawn in. Measured on a phone, where the note's Back
+   arrow was 18 wide and the lists to choose from 15 high. */
+.search-wrap input,
+.note-tags input {
+  align-self: stretch;
+}
+.text-button,
+.notes-tools select,
+.note-identity select,
+.filter-panel .filter-tags-find input {
+  min-height: 24px;
+}
+.filter-help summary {
+  padding: 5px 0;
+}
+@media (pointer: coarse) {
+  .notes-tools select,
+  .note-identity select {
+    min-height: 32px;
+  }
+  .editor-back {
+    flex: none;
+    width: 32px;
+  }
+  /* Beside it are the words of the note's state and six things to press:
+     these are a little narrower, so that the words are whole on a phone 384
+     wide, and on a narrower one too. Words longer than the room left are
+     cut short; the arrow is not squeezed for them, as it was. */
+  .workspace-actions .icon-button {
+    width: 40px;
+  }
+  @media (max-width: 370px) {
+    .workspace-actions .icon-button {
+      width: 36px;
+    }
+  }
+  .workspace-header .save-status {
+    flex: 0 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  /* A phone has no keys to press together. */
+  .new-note-button span {
+    display: none;
+  }
+}
+.filter-panel .checkbox-label {
+  min-height: 24px;
+}
+/* A box to tick in a note is drawn 15 wide; what takes the finger reaches 5
+   further on every side, and nothing moves for it. */
+.note-prose input[type='checkbox'] {
+  position: relative;
+}
+.note-prose input[type='checkbox']::after {
+  content: '';
+  position: absolute;
+  inset: -5px;
+}

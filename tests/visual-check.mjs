@@ -351,6 +351,27 @@ try {
     await label.click({ position: { x: area.width - 2, y: area.height - 2 } });
     await expect(item).toHaveAttribute('data-checked', was);
   }
+  // The lists to choose from in the head of the list and of a note are as
+  // high as a target has to be, a place to type in fills the box it is
+  // drawn in, and a box to tick takes a press a little beside it. These
+  // were found small by measuring on a phone.
+  {
+    for (const name of ['Sort notes', 'Notebook']) {
+      expect((await page.getByLabel(name, { exact: true }).boundingBox()).height).toBeGreaterThanOrEqual(24);
+    }
+    const typed = await page.getByLabel('Search notes').boundingBox();
+    const drawn = await page.locator('.search-wrap').boundingBox();
+    expect(typed.height).toBeGreaterThanOrEqual(drawn.height - 3);
+    expect((await page.getByLabel('Add a tag').boundingBox()).height).toBeGreaterThanOrEqual(24);
+    const beside = await page
+      .locator('.note-prose input[type="checkbox"]')
+      .first()
+      .evaluate((box) => {
+        const at = box.getBoundingClientRect();
+        return document.elementFromPoint(at.left - 4, at.top + at.height / 2) === box;
+      });
+    expect(beside).toBe(true);
+  }
   const taskItem = page.locator('.note-prose ul[data-type="taskList"] > li').first();
   const checkbox = await taskItem.locator('input[type="checkbox"]').boundingBox();
   const taskText = await taskItem.locator('div').first().boundingBox();
@@ -1906,6 +1927,11 @@ try {
   // The note shows the new picture, which is wider now that there is more on it.
   await expect.poll(() => sketchPicture.getAttribute('src')).not.toBe(sketchSource);
   await expect.poll(() => sketchPicture.evaluate((image) => image.naturalWidth)).toBeGreaterThan(sketchWidth);
+  // It is saved with three pixels for each one it is drawn with, so that it
+  // is sharp on a phone's dense screen, and is shown as wide as it is drawn.
+  const pixelsToShown = (picture) =>
+    picture.evaluate((image) => image.naturalWidth / image.getBoundingClientRect().width);
+  expect(await pixelsToShown(sketchPicture)).toBeCloseTo(3, 1);
   await expect(sketching.getByText('Saved locally', { exact: true })).toBeVisible({ timeout: 10000 });
   await sketching.screenshot({ path: 'test-results/bever-sketch-note.png', fullPage: true });
 
@@ -1981,6 +2007,8 @@ try {
   await expect(newSketch).toHaveCount(0);
   // It is in the note, where the typing was, and opens again as a sketch.
   await expect(notePictures).toHaveCount(picturesBefore + 1);
+  await expect.poll(() => notePictures.last().evaluate((image) => image.naturalWidth)).toBeGreaterThan(100);
+  expect(await pixelsToShown(notePictures.last())).toBeCloseTo(3, 1);
   await notePictures.last().click();
   await sketching
     .getByRole('toolbar', { name: 'Picture size and placement' })

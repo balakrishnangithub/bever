@@ -113,6 +113,26 @@ export function withImageLayout(
 }
 
 /**
+ * The `en-media` attributes for a sketch whose picture has become
+ * `natural` pixels and is drawn `shown.width` wide, where it was
+ * `shown.before` wide (null for a sketch that is new). A sketch's picture
+ * has more pixels than the sketch is wide, so its width is always written:
+ * left to itself it would be shown as wide as it has pixels. A width in
+ * pixels grows or shrinks with what is drawn, a width in percent stays.
+ */
+export function withDrawnSize(
+  attributes: MediaAttributes,
+  natural: { width: number; height: number },
+  shown: { width: number; before: number | null },
+): { width: string | null; height: null; style: string | null } {
+  const current = readImageLayout(attributes);
+  const pixels = current.width?.endsWith('px') ? Number.parseFloat(current.width) : null;
+  const wide = pixels && shown.before ? (pixels * shown.width) / shown.before : shown.width;
+  const width = current.width?.endsWith('%') ? current.width : `${Math.max(16, Math.round(wide))}px`;
+  return { ...withNaturalSize(attributes, natural.width, natural.height), width };
+}
+
+/**
  * The `en-media` attributes for a picture whose own size has become
  * `width` by `height`, as a sketch's does when strokes are added to it or
  * taken away. It is shown at the scale it was shown at before: a width in

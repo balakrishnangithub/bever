@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  densityOf,
+  pictureDensity,
   colorHex,
   colorNumber,
   ellipseStroke,
@@ -438,5 +440,26 @@ describe('a sketch inside a picture', () => {
       { type: 'IEND', data: new Uint8Array(0) },
     ]);
     expect(await readInk(damaged)).toBeNull();
+  });
+});
+
+describe('the pixels a sketch is saved with', () => {
+  it('are three to one, fewer for a very large sketch, and never less than one', () => {
+    expect(pictureDensity(384, 700)).toBe(3);
+    expect(pictureDensity(1600, 900)).toBe(3);
+    // Three to one would be more than sixteen million pixels.
+    expect(pictureDensity(2400, 1500)).toBe(2);
+    // Three to one would be a side of more than 8192.
+    expect(pictureDensity(3000, 200)).toBe(2);
+    expect(pictureDensity(5000, 300)).toBe(1);
+    expect(pictureDensity(8192, 8192)).toBe(1);
+  });
+
+  it('are told again from a picture and the size of its sketch', () => {
+    expect(densityOf({ width: 300, height: 120 }, { width: 300, height: 120 })).toBe(1);
+    expect(densityOf({ width: 900, height: 360 }, { width: 300, height: 120 })).toBe(3);
+    // A sketch from a phone names its page, which its picture is not.
+    expect(densityOf({ width: 640, height: 410 }, { width: 375, height: 667 })).toBeNull();
+    expect(densityOf({ width: 900, height: 240 }, { width: 300, height: 120 })).toBeNull();
   });
 });

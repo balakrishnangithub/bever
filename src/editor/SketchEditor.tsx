@@ -38,6 +38,8 @@ import {
   inkBounds,
   isDark,
   movedStroke,
+  densityOf,
+  LARGEST_SIDE,
   newInk,
   parseInk,
   penSizeOf,
@@ -48,6 +50,7 @@ import {
   PATTERNS,
   PEN_COLORS,
   PEN_SIZES,
+  pictureDensity,
   pictureFrame,
   serializeInk,
   snapToShape,
@@ -91,9 +94,20 @@ interface Props {
   /** What a sketch begun here is known by inside its file, and when it was begun. */
   blank?: { id: string; at: number };
   name: string;
-  /** Stores the finished PNG; the editor closes when it resolves. */
-  onSave: (picture: Uint8Array) => Promise<void>;
+  /**
+   * Stores the finished PNG; the editor closes when it resolves. The picture
+   * has more pixels than the sketch is wide (see `pictureDensity`), and
+   * `shown` says how wide the sketch is, and was when it was opened.
+   */
+  onSave: (picture: Uint8Array, shown: SketchSize) => Promise<void>;
   onClose: () => void;
+}
+
+/** The size a sketch is drawn at, and the width it had when it was opened (null for a new one). */
+export interface SketchSize {
+  width: number;
+  height: number;
+  widthBefore: number | null;
 }
 
 // The patterns in the order Evernote shows them.
@@ -109,8 +123,6 @@ const PATTERN_ICONS: Record<number, ReactNode> = {
 
 const MIN_ZOOM = 0.1;
 const MAX_ZOOM = 8;
-/** The largest side of a picture a sketch is saved as, in pixels. */
-const LARGEST_SIDE = 8192;
 
 const two = (value: number) => String(value).padStart(2, '0');
 
@@ -695,11 +707,13 @@ export function SketchEditor({ bytes, blank, name, onSave, onClose }: Props) {
           'The strokes lie too far apart to be saved as one picture. Move them closer together or remove some.',
         );
       }
+      const density = pictureDensity(width, height);
       const output = window.document.createElement('canvas');
-      output.width = width;
-      output.height = height;
+      output.width = width * density;
+      output.height = height * density;
       const context = output.getContext('2d');
       if (!context) throw new Error('The picture could not be drawn.');
+      context.scale(density, density);
       context.fillStyle = paper.background;
       context.fillRect(0, 0, width, height);
       context.translate(-frame.left, -frame.top);
@@ -708,8 +722,8 @@ export function SketchEditor({ bytes, blank, name, onSave, onClose }: Props) {
       // The size in the sketch is the picture's, where it was before. A
       // sketch from a phone names its page there instead, and keeps it.
       const before = bytes ? pngSize(bytes) : null;
-      const follows =
-        !before || !sketch.width || (before.width === sketch.width && before.height === sketch.height);
+      const densityBefore = before && sketch.width ? densityOf(before, sketch) : null;
+      const follows = !before || !sketch.width || densityBefore !== null;
       const saved = {
         ...sketch,
         ...paper,
@@ -724,6 +738,7 @@ export function SketchEditor({ bytes, blank, name, onSave, onClose }: Props) {
           width: saved.width,
           height: saved.height,
         }),
+        { width, height, widthBefore: before ? before.width / (densityBefore ?? 1) : null },
       );
     } catch (error) {
       setFailure(error instanceof Error ? error.message : 'The sketch could not be saved.');

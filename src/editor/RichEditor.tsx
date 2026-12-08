@@ -14,7 +14,8 @@ import { EditorToolbar } from './EditorToolbar';
 import { createExtensions } from './extensions';
 import { faceOf } from './face';
 import { followLink } from './followLink';
-import { withNaturalSize } from './imageLayout';
+import { withDrawnSize } from './imageLayout';
+import type { SketchSize } from './SketchEditor';
 import { LinkBubble, type LinkTarget } from './LinkBubble';
 import { ANNOTATE_EVENT, THUMBNAIL_EVENT, type AnnotationRequest } from './nodeViews';
 import { noteFindState, updateNoteFind, type PictureTexts } from './noteFind';
@@ -234,7 +235,7 @@ export function RichEditor({
   // A picture that was annotated or sketched on is a new attachment that
   // takes the old one's place in the note; its size and alignment there, a
   // sketch's wider or narrower picture apart, stay as they were.
-  const storeDrawn = async (picture: Uint8Array) => {
+  const storeDrawn = async (picture: Uint8Array, shown?: SketchSize) => {
     if (!annotating || !editor) return;
     const fileName = `${annotating.name.replace(/\.[a-z0-9]+$/i, '')}.png`;
     const resource = await onAttachBlob(new Blob([picture as BlobPart], { type: 'image/png' }), fileName);
@@ -244,10 +245,14 @@ export function RichEditor({
     if (position === undefined || node?.type.name !== 'enMedia') {
       throw new Error('The picture is no longer where it was in the note.');
     }
-    const size = annotating.sketch ? pngSize(picture) : null;
-    const attributes = size
-      ? { ...node.attrs, ...withNaturalSize(node.attrs, size.width, size.height) }
-      : node.attrs;
+    const size = annotating.sketch && shown ? pngSize(picture) : null;
+    const attributes =
+      size && shown
+        ? {
+            ...node.attrs,
+            ...withDrawnSize(node.attrs, size, { width: shown.width, before: shown.widthBefore }),
+          }
+        : node.attrs;
     editor
       .chain()
       .command(({ tr }) => {
@@ -368,14 +373,29 @@ export function RichEditor({
     setDrawing({ fileName: `Sketch ${day} ${time}.png`, id: crypto.randomUUID(), at: now.getTime() });
   };
   /** The finished sketch becomes an attachment, placed where the typing was. */
-  const storeSketch = async (picture: Uint8Array) => {
-    if (!drawing) return;
+  const storeSketch = async (picture: Uint8Array, shown: SketchSize) => {
+    if (!drawing || !editor) return;
     const resource = await onAttachBlob(
       new Blob([picture as BlobPart], { type: 'image/png' }),
       drawing.fileName,
     );
     if (!resource) throw new Error('The sketch could not be stored.');
-    insertAttachments([resource]);
+    // As wide as it was drawn: its picture has more pixels than that.
+    const size = pngSize(picture) ?? shown;
+    editor
+      .chain()
+      .focus()
+      .insertContent([
+        {
+          type: 'enMedia',
+          attrs: {
+            hash: resource.md5,
+            type: resource.mime,
+            ...withDrawnSize({}, size, { width: shown.width, before: null }),
+          },
+        },
+      ])
+      .run();
     setDrawing(null);
   };
 

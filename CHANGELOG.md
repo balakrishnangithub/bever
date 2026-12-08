@@ -1,5 +1,41 @@
 # Changelog
 
+## 1.8.1 — 2026-12-09
+
+Bever 1.8.0 was tried on a phone, which the reviews of 1.8.0 had left open: the published package itself, and a package of the same source that can be driven from a computer. Most of what was tried holds. Two things did not and are fixed here: a sketch looked coarse once it was saved, and several things a finger presses were smaller than they should be. One thing does not work yet and is not Bever's to fix: Google refuses the sign-in from Android until a switch is set in the Google console of whoever registered the application.
+
+### Fixed
+
+- **A sketch is sharp once it is saved.** Its picture was saved with one pixel for each one it was drawn with. A phone's screen has close to three where a sketch counts one, so the saved picture was stretched over them and looked coarse beside what had just been drawn: on the phone it was tried on, the picture had 0.36 pixels for each pixel of the screen under it. A sketch is now saved with three pixels for each one it is drawn with (two for a very large one, one where even that would be too large), and is shown as wide as it was drawn. A sketch made before looks as it did until it is opened and saved again, and is sharp from then on, at the size it had in the note.
+- **What a finger presses is at least 24 by 24**, measured on a phone: the arrow that leads back from a note was 18 wide and is 44, the lists to choose an order and a notebook from were 15 high and are 32 on a touch screen, and "Clear filters", the help of the search box and "Include trash" in the filter panel are 24 high. The places to type a search and a tag in fill the boxes they are drawn in, where only the line of text in the middle took a press. A box to tick in a note is drawn as before and takes a press 5 further out on every side.
+- On a touch screen the button for a new note no longer names keys to press together.
+
+### Compatibility
+
+- **Nothing changes in a library or in its folder at a storage.** Devices that run 1.0.0 to 1.8.0 go on synchronizing with the same folder beside devices that run this version.
+- **A sketch saved by this version and then changed in an earlier one** is saved there with one pixel for each one drawn, as before, and is shown about a third as wide in the note. Its strokes are whole; it can be made wider again by hand. Opened and not changed, it is shown there as it is here.
+
+### What was verified
+
+On a Samsung Galaxy S23 Ultra with Android 17, by real taps, keys and Back sent from a computer, and read through the web view's debugging port:
+
+- **The published package of 1.8.0** installs on a phone without Bever, is not debuggable there (the system refuses to act as it, and its web view offers no debugging), starts five times of five from nothing, and is the application the phone opens for both sign-in links.
+- **An export chosen in the phone's own file picker** is imported: twelve notes, two attachments, three tags.
+- **All of them, or any of them**: every count, the heading, the tag just ticked staying in view, Clear filters, Back (19 checks). `any:` in the search box, and the help of the search box.
+- **Settings, dialogs and previews**: light and dark, the links to the guide and the privacy page opening in the browser and Back coming home, a dialog that asks for a name with its field above the keyboard, a picture marked and saved at the size it had, a PDF drawn sharp for the screen, a checklist, a wide table, a long note (27 checks). The earlier passes over writing, tags, sketches, the trash, notebooks, the screen turned on its side and Back were run again.
+- **Synchronization between the phone and a computer** over a real WebDAV server (pCloud's), in a folder of the test's own: the library the phone started arrives at the computer; a note changed, one written and one put in the trash on the computer, and a note changed, one tagged and one written on the phone, arrive at the other; a note changed on both is kept twice; a run after that has nothing to do; and the two libraries then hold the same, note by note.
+- **pCloud's own sign-in on Android**: the browser hands it back to Bever by its link, and the library is given to pCloud as a second storage beside the first.
+- **With TalkBack** (17.1) switched on, what it says of five controls was read from its own display of speech: the search box ("Search notes. Edit box"), the menu of a notebook ("Actions for Inbox. menu pop-up button"), the choice of any tag ("Not ticked. In group, option 2 of 2. Any of them. Radio button"), a tag in the filter ("not ticked. ptred. Tick box"), and a note in the list, which is read by its title, its first words, its time and its notebook.
+- **The two fixes**, in the package of 1.8.1 on the same phone: a sketch drawn there has three pixels of picture for each one it is drawn with and 1.07 for each pixel of the screen, where 1.8.0 had 0.36. A sketch drawn with 1.8.0 on that phone opens in 1.8.1 with its stroke, takes another, and is then as sharp, at the scale it had in the note; closing and saving it takes a second, as before. The sketches went on to the computer, and the two libraries hold the same. Nothing to press on the list, in the filters, in the navigation or in a note is smaller than 24 by 24, and the head of a note holds its arrow, the words of its state unshortened and its six buttons inside the window.
+- Automated: 222 tests of the Rust core, 13 of the round trip and 29 of the shell; 294 of the interface; the browser check, which now holds a saved sketch to three pixels for one and the sizes named above; 28 checks of the Windows application and 24 of its synchronization against stand-ins. `cargo audit`, `cargo deny`, `npm audit` with signatures and `osv-scanner` find nothing.
+
+### Not verified
+
+- **Google Drive on Android does not sign in yet.** Bever opens Google's page and Google answers "Custom URI scheme is not enabled for your Android client" (error 400). That is a switch of the registration with Google (the Android client, under Advanced settings), not something in the application; until it is set, and Google has taken it, Google Drive can be added on Windows only. What comes after the sign-in on Android was therefore still never run on a phone.
+- **TalkBack was not driven by its gestures.** Touches sent from a computer go past it, so the focus was given to each control by program and TalkBack followed. Whether everything is reached in a sensible order by swiping was not tried.
+- Adding a WebDAV storage took 28 seconds on the phone, against 10 on the computer, for the same server; where the time goes was not looked into.
+- The Windows installers were built and not run, as before.
+
 ## 1.8.0 — 2026-12-08
 
 Notes can be listed by any of several tags as well as by all of them. Bever was reviewed against four checklists that are not its own, for usability (Nielsen's heuristics), accessibility (WCAG 2.2 AA), architecture (ISO/IEC 25010) and security (OWASP MASVS), and scanned for known vulnerabilities, licences and secrets; what was found is fixed here or recorded as open in [docs/reviews.md](docs/reviews.md).

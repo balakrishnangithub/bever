@@ -369,6 +369,42 @@ export function inkBounds(strokes: InkStroke[]): Bounds | null {
 /** Room left around the strokes in a saved picture, in pixels. */
 export const PICTURE_MARGIN = 5;
 
+/** The largest side of a picture a sketch is saved as, in pixels. */
+export const LARGEST_SIDE = 8192;
+/** The most pixels a picture is saved with for the sake of sharpness alone. */
+const MOST_PIXELS = 16_000_000;
+
+/**
+ * How many pixels of the saved picture each pixel of the sketch is given,
+ * along a side. A phone's screen has close to three pixels where a sketch
+ * counts one, and a picture saved one to one is stretched over them and
+ * looks coarse. Three are given where the picture stays a size that is
+ * written in a moment, fewer for a very large sketch, and one is always
+ * possible: that is the picture a sketch was saved as before.
+ */
+export function pictureDensity(width: number, height: number): number {
+  for (const density of [3, 2]) {
+    const fits = width * density <= LARGEST_SIDE && height * density <= LARGEST_SIDE;
+    if (fits && width * height * density * density <= MOST_PIXELS) return density;
+  }
+  return 1;
+}
+
+/**
+ * The density a picture of `pixels` was saved with for a sketch of `size`,
+ * or null when it is not that sketch's picture at any density: a sketch
+ * from a phone names its page for its size, not its picture.
+ */
+export function densityOf(
+  pixels: { width: number; height: number },
+  size: { width: number; height: number },
+): number | null {
+  for (const density of [1, 2, 3]) {
+    if (pixels.width === size.width * density && pixels.height === size.height * density) return density;
+  }
+  return null;
+}
+
 /** The part of the canvas a saved picture of `strokes` shows, in whole pixels. */
 export function pictureFrame(strokes: InkStroke[]): Bounds | null {
   const bounds = inkBounds(strokes);
