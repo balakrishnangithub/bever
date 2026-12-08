@@ -1,0 +1,9 @@
+# What CodeQL reads. The checks that drive the application stand in for
+# pCloud, Google Drive and a WebDAV server on this computer; they are not
+# part of Bever, and what CodeQL says of such a stand-in (that it answers
+# with what it was sent) is what it is for.
+paths-ignore:
+  - tests
+  - '**/*.test.ts'
+  - '**/*.test.tsx'
+  - crates/bever-core/examples

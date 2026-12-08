@@ -28,7 +28,9 @@ jobs:
       # That every package is the one its registry signed.
       - run: npm ci --ignore-scripts
       - run: npm audit signatures
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: stable
       - run: cargo install cargo-audit cargo-deny --locked
       - run: cargo audit
       # Advisories, yanked crates, licences and sources, for the platforms

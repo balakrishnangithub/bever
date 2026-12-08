@@ -47,13 +47,13 @@ Notes can be listed by any of several tags as well as by all of them. Bever was 
 - **Against pCloud itself,** in folders made for the tests and removed after them: the WebDAV self-test passed (214 requests). The pCloud self-test passed in three runs of four; in the first, four checks failed that follow from one listing that pCloud gave as it was before a file was stored, which the run after it made good. It did not happen again.
 - **The Android package** was built from the released source and read: version code 1008000, not debuggable, claiming the links `bever:` and `io.github.balakrishnangithub.bever:`, signed with the key 1.7.0 was signed with.
 - Automated: 222 tests of the Rust core and 13 of its round trips through ENEX, 29 of the native shell, 289 of the interface, and the browser check. `cargo audit`, `cargo deny check`, `npm audit`, `npm audit signatures` and `osv-scanner` find nothing; `gitleaks` finds nothing in the history.
+- **CodeQL** read the interface, the core and shell, and the workflows on GitHub. Of the 23 things its first run found, five were one flaw of the workflows, fixed here: two actions that are not GitHub's own are now named by commit. The other eighteen are in tests and in the stand-ins of the checks, or are not what they were taken for; each is closed with its reason ([docs/reviews.md](docs/reviews.md)). It found nothing in what is shipped.
 
 ### Not verified
 
 - **On a phone.** Nothing of this was run on Android. That the package is not debuggable changes nothing in what it does, and it was not started. The sign-in to Google on Android now has the link it comes back by, and was still never made on a phone.
 - **With a screen reader.** Neither NVDA nor TalkBack was used; the names, regions and focus were checked by program.
 - **Google Drive itself** was not asked again for this version: its self-test needs a sign-in in the browser. The client it shares with pCloud and WebDAV, which is what changed, was run against those two.
-- **CodeQL** runs for the first time when this is on GitHub; what it finds is under the repository's Security tab and is not in this release.
 - On Android a library that cannot be opened still ends the application without a message.
 - The Windows installers were built, not run.
 
