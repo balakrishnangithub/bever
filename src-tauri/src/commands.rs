@@ -8,8 +8,8 @@ use std::collections::HashMap;
 use bever_core::{
     error::{BeverError, Result as BeverResult},
     models::{
-        LibraryCounts, LibrarySnapshot, Note, NoteFilter, NotePage, NoteVersion, SaveNote,
-        SavedNote, ThumbnailChoice,
+        LibraryCounts, LibrarySnapshot, LinkGraph, Note, NoteFilter, NotePage, NoteVersion,
+        SaveNote, SavedNote, ThumbnailChoice,
     },
     Library,
 };
@@ -60,6 +60,12 @@ pub(crate) async fn note_titles(
     ids: Vec<String>,
 ) -> Result<HashMap<String, String>, String> {
     blocking(&app, move |_, state| state.library.note_titles(&ids)).await
+}
+
+/// The notes that are joined by links, and the links, for the graph of them.
+#[tauri::command]
+pub(crate) async fn link_graph(app: AppHandle) -> Result<LinkGraph, String> {
+    blocking(&app, move |_, state| state.library.link_graph()).await
 }
 
 #[tauri::command]

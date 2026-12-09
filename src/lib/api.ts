@@ -7,6 +7,7 @@ import type {
   ExportScope,
   ImportOutcome,
   ImportRequest,
+  LinkGraph,
   Note,
   NoteFilter,
   NoteOrganizationAction,
@@ -47,6 +48,11 @@ export interface BeverApi {
   getNote: (id: string) => Promise<Note>;
   /** The titles of the notes with these ids, by id; an id that is no note's is left out. */
   noteTitles: (ids: string[]) => Promise<Record<string, string>>;
+  /**
+   * The notes that are joined by links, and the links: the trash, and links
+   * to notes that are gone, left out.
+   */
+  linkGraph: () => Promise<LinkGraph>;
   createNote: (notebookId: string | null) => Promise<Note>;
   saveNote: (input: SaveNote) => Promise<SavedNote>;
   setNotesTrashed: (noteIds: string[], trashed: boolean) => Promise<number>;
@@ -179,6 +185,7 @@ const tauriApi: BeverApi = {
   listingTags: (filter) => invoke('listing_tags', { filter }),
   getNote: (id) => invoke('get_note', { id }),
   noteTitles: (ids) => invoke('note_titles', { ids }),
+  linkGraph: () => invoke('link_graph'),
   createNote: (notebookId) => invoke('create_note', { notebookId }),
   saveNote: (input) => invoke('save_note', { input }),
   setNotesTrashed: (noteIds, trashed) => invoke('set_notes_trashed', { noteIds, trashed }),

@@ -2,6 +2,7 @@ import type {
   EvernoteAccount,
   ImportOutcome,
   LibrarySnapshot,
+  LinkGraph,
   Note,
   NoteFilter,
   NoteOrganizationAction,
@@ -1063,9 +1064,46 @@ function listNotes(filter: NoteFilter): NotePage {
   return { notes: page, total: all.length };
 }
 
+/** Kinds of attached file, as the core tells them: by what a file says it is, or by the end of its name. */
+const FILE_KINDS: Record<string, { mimes: string[]; extensions: string[] }> = {
+  word: {
+    mimes: ['application/msword', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'],
+    extensions: ['doc', 'docx', 'docm', 'odt', 'rtf'],
+  },
+  excel: {
+    mimes: [
+      'application/vnd.ms-excel',
+      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      'text/csv',
+    ],
+    extensions: ['xls', 'xlsx', 'xlsm', 'ods', 'csv'],
+  },
+  powerpoint: {
+    mimes: [
+      'application/vnd.ms-powerpoint',
+      'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+    ],
+    extensions: ['ppt', 'pptx', 'pps', 'ppsx', 'odp'],
+  },
+  markdown: { mimes: ['text/markdown', 'text/x-markdown'], extensions: ['md', 'markdown'] },
+  text: { mimes: ['text/plain'], extensions: ['txt'] },
+  archive: {
+    mimes: ['application/zip', 'application/gzip'],
+    extensions: ['zip', '7z', 'rar', 'gz', 'tgz', 'tar'],
+  },
+};
+
 function containsKind(note: Note, kind: string) {
   const html = note.contentHtml;
   const mime = (prefix: string) => note.resources.some((resource) => resource.mime.startsWith(prefix));
+  const files = FILE_KINDS[kind];
+  if (files) {
+    return note.resources.some(
+      (resource) =>
+        files.mimes.includes(resource.mime.toLowerCase()) ||
+        files.extensions.some((extension) => resource.fileName?.toLowerCase().endsWith(`.${extension}`)),
+    );
+  }
   switch (kind) {
     case 'images':
       return mime('image/');
@@ -1085,9 +1123,83 @@ function containsKind(note: Note, kind: string) {
       return html.includes('<pre') || html.includes('--en-codeblock');
     case 'links':
       return html.includes('<a ');
+    case 'notelinks':
+      return html.includes('href="bever://note/');
+    case 'weblinks':
+      return html.includes('href="http');
+    case 'encrypted':
+      return html.includes('<en-crypt');
     default:
       return true;
   }
+}
+
+/** The notes of the demo that are joined by links, as the core gives them. */
+function demoLinkGraph(): LinkGraph {
+  const shown = (id: string) => {
+    const note = notes.get(id);
+    return note && note.deletedAt === null ? note : null;
+  };
+  const graph: LinkGraph = { notes: [], links: [] };
+  const places = new Map<string, number>();
+  const place = (note: Note) => {
+    let at = places.get(note.id);
+    if (at === undefined) {
+      at = graph.notes.length;
+      places.set(note.id, at);
+      graph.notes.push({ id: note.id, title: note.title, notebookId: note.notebookId });
+    }
+    return at;
+  };
+  for (const note of notes.values()) {
+    if (note.deletedAt !== null) continue;
+    const targets = new Set(
+      [...note.contentHtml.matchAll(/href="bever:\/\/note\/([^"?#]+)"/g)].map((found) => found[1] ?? ''),
+    );
+    for (const id of targets) {
+      const target = shown(id);
+      if (!target || target.id === note.id) continue;
+      graph.links.push(place(note), place(target));
+    }
+  }
+  return graph;
+}
+
+/**
+ * `?demoGraph=5000` gives a graph of that many notes in place of the
+ * demo's own, for drawing more of them than a library usually has: notes in
+ * groups about one that leads to the rest, as a list of contents does, a
+ * few of them leading on to other groups.
+ */
+function manyLinked(count: number): LinkGraph {
+  const graph: LinkGraph = { notes: [], links: [] };
+  // The same graph every time: what is drawn can be compared.
+  let seed = 12345;
+  const random = () => {
+    seed = (seed * 1103515245 + 12345) % 2147483648;
+    return seed / 2147483648;
+  };
+  const books = snapshot.notebooks;
+  let hub = 0;
+  let left = 0;
+  for (let index = 0; index < count; index += 1) {
+    graph.notes.push({
+      id: `linked-${index}`,
+      title: `${left === 0 ? 'Contents' : 'Linked note'} ${String(index + 1).padStart(5, '0')}`,
+      notebookId: books[index % books.length]?.id ?? inboxId,
+    });
+    if (left === 0) {
+      // A new group, of three to forty notes, joined to an earlier one.
+      if (index > 0) graph.links.push(index, Math.floor(random() * index));
+      hub = index;
+      left = 3 + Math.floor(random() * random() * 38);
+    } else {
+      graph.links.push(hub, index);
+      if (random() < 0.15) graph.links.push(index, Math.floor(random() * index));
+      left -= 1;
+    }
+  }
+  return graph;
 }
 
 /** The forms kept of each note, the oldest first, as the core keeps them. */
@@ -1477,6 +1589,10 @@ export const browserApi: BeverApi = {
   noteTitles: demo((ids: string[]) =>
     Object.fromEntries(ids.flatMap((id) => (notes.has(id) ? [[id, notes.get(id)!.title]] : []))),
   ),
+  linkGraph: demo(() => {
+    const many = Number(new URLSearchParams(window.location.search).get('demoGraph'));
+    return many > 0 ? manyLinked(Math.min(many, 100_000)) : demoLinkGraph();
+  }),
   createNote: demo((notebookId: string | null) => {
     const timestamp = Date.now();
     const note: Note = {

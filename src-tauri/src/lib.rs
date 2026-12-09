@@ -499,6 +499,7 @@ pub fn run() {
             commands::list_notes,
             commands::listing_tags,
             commands::note_titles,
+            commands::link_graph,
             commands::get_note,
             commands::create_note,
             commands::save_note,

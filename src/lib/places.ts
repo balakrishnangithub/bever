@@ -4,7 +4,7 @@ import type { NoteFilter } from '../types';
 export type View = Omit<NoteFilter, 'sort' | 'limit' | 'offset'>;
 
 /** A screen that lies over the list of notes and the open note. */
-export type Screen = 'notebooks' | 'tags';
+export type Screen = 'notebooks' | 'tags' | 'links';
 
 /**
  * Somewhere one has been in the library: what was listed, the note that was

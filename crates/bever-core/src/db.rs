@@ -315,6 +315,7 @@ impl Library {
         }
         crate::sync::destination::adopt_single(&connection)?;
         prepare_index(&connection)?;
+        crate::links::prepare(&connection)?;
         ensure_default_notebook(&connection)?;
         let device_id = device_id(&connection)?;
         Ok(Self {

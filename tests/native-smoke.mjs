@@ -937,6 +937,72 @@ try {
   });
   check('asked to, it is imported without the picture, which the note shows as missing');
 
+  // A link to another note, made while writing: it has the mark of a note
+  // before it; the filter finds the note by it; and the two notes are in
+  // the picture of what is joined to what, which the library reads out of
+  // the notes and arranges away from the page.
+  // By its button, and not by a key: a key goes to the window only while
+  // the window has the keyboard, and the note that is open would be renamed.
+  await page.locator('.new-note-button').click();
+  await expect(page.getByLabel('Note title')).toHaveValue('');
+  await page.getByLabel('Note title').fill('Leads on from here');
+  await page.locator('.note-prose').click();
+  await page.locator('.note-prose').pressSequentially('See ');
+  await page.getByRole('button', { name: 'Link to a note', exact: true }).click();
+  const linkDialog = page.getByRole('dialog', { name: 'Link to a note' });
+  await linkDialog.getByLabel('Search notes to link').fill('Second note');
+  await linkDialog.locator('.link-results button', { hasText: 'Second note' }).first().click();
+  const made = page.locator(".note-prose a[href^='bever://note/']");
+  await expect(made).toHaveText('Second note');
+  expect(
+    await made.evaluate((link) => {
+      const before = getComputedStyle(link, '::before');
+      return before.content !== 'none' && before.maskImage !== 'none';
+    }),
+  ).toBe(true);
+  await expect(page.getByText('Saved locally', { exact: true })).toBeVisible({ timeout: 15000 });
+  check('a link to a note is made while writing, and has the mark of a note');
+  await page
+    .locator('.primary-nav')
+    .getByRole('button', { name: /All notes/ })
+    .click();
+  await page.getByRole('button', { name: /Filters/ }).click();
+  await page.getByLabel('Contains').selectOption({ label: 'Links to notes' });
+  await expect.poll(total).toBe(1);
+  await expect(page.getByRole('heading', { name: 'Leads on from here', exact: true })).toBeVisible();
+  await page.getByLabel('Contains').selectOption({ label: 'Spreadsheets (Excel)' });
+  await expect.poll(total).toBe(0);
+  await page.getByRole('button', { name: 'Clear filters', exact: true }).click();
+  await page.getByLabel('Close filters').click();
+  check('the filter finds notes by the links to notes in them');
+  await page.locator('.primary-nav').getByRole('button', { name: 'Linked notes', exact: true }).click();
+  const picture = page.locator('.link-graph');
+  await expect(picture.locator('h1 span')).toHaveText('2 notes · 1 link', { timeout: 15000 });
+  await expect(picture.locator('.graph-status')).toHaveCount(0, { timeout: 30000 });
+  await expect(picture.locator('canvas')).toHaveAttribute('data-named', '2');
+  await picture.getByLabel('Find a linked note').fill('leads on');
+  await picture.locator('.graph-found button').first().click();
+  await expect(picture.locator('.graph-card h2')).toHaveText('Leads on from here');
+  await expect(picture.locator('.graph-card li button')).toHaveText(['Second note']);
+  await picture.locator('.graph-card li button').click();
+  await expect(picture.locator('.graph-card h2')).toHaveText('Second note');
+  await expect(picture.locator('.graph-card-place')).toContainText('Smoke travel');
+  await picture.locator('.graph-card-open').click();
+  await expect(picture).toHaveCount(0);
+  await expect(page.getByLabel('Note title')).toHaveValue('Second note');
+  check('the picture of linked notes shows the two, and leads from one to the other and into it');
+  // A link that is taken out is gone from the picture the next time it is asked for.
+  await page
+    .locator('.primary-nav')
+    .getByRole('button', { name: /All notes/ })
+    .click();
+  await page.getByLabel('Select Leads on from here', { exact: true }).check();
+  await page.locator('.bulk-toolbar').getByRole('button', { name: 'Trash', exact: true }).click();
+  await page.locator('.primary-nav').getByRole('button', { name: 'Linked notes', exact: true }).click();
+  await expect(picture.locator('.graph-stage')).toContainText('No note leads to another yet');
+  await picture.getByLabel('Back to notes').click();
+  check('a note put in the trash is no longer in the picture');
+
   // Removing all data, for a clean uninstall: the library's files go, the
   // application ends, and the next start finds nothing of the old library.
   if (errors.length) throw new Error(`Errors in the application window:\n${errors.join('\n')}`);

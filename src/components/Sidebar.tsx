@@ -17,6 +17,7 @@ import {
   Tag,
   Tags,
   Trash2,
+  Waypoints,
   X,
 } from 'lucide-react';
 import { useMemo, useState, type MouseEvent, type ReactNode } from 'react';
@@ -28,6 +29,7 @@ import { useImportStore } from '../store/useImportStore';
 import { useLibraryStore } from '../store/useLibraryStore';
 import type { Notebook, NoteFilter, ShortcutTarget, Tag as TagItem } from '../types';
 import { ContextMenu, type MenuItem } from './ContextMenu';
+import type { Screen } from '../lib/places';
 import type { OrganizerKind } from './Organizer';
 import { useOrganizeMenus } from './organizeMenus';
 
@@ -36,7 +38,7 @@ interface Props {
   onClose: () => void;
   onSettings: () => void;
   /** Opens the screen that lists all notebooks, or all tags. */
-  onOrganize: (kind: OrganizerKind) => void;
+  onOrganize: (screen: Screen) => void;
 }
 
 /** What is folded away in the sidebar: stacks, and the three lists themselves. */
@@ -86,6 +88,7 @@ const SHORTCUT_ICONS: Record<ShortcutTarget, ReactNode> = {
 export function Sidebar({ open: visible, onClose, onSettings, onOrganize }: Props) {
   const overview = useLibraryStore((state) => state.overview);
   const filter = useLibraryStore((state) => state.filter);
+  const screen = useLibraryStore((state) => state.screen);
   const ocr = useLibraryStore((state) => state.ocr);
   const { openView, selectNote, createNote, toggleShortcut, goBack, goForward } = useLibraryStore.getState();
   const canGoBack = useLibraryStore((state) => state.placeAt > 0);
@@ -308,7 +311,12 @@ export function Sidebar({ open: visible, onClose, onSettings, onOrganize }: Prop
         <nav className="primary-nav">
           <button
             className={
-              !filter.notebookId && !filter.stackId && !filter.tagIds.length && !filter.trashOnly
+              // The picture of linked notes is a row of its own here, and is where one is while it shows.
+              screen !== 'links' &&
+              !filter.notebookId &&
+              !filter.stackId &&
+              !filter.tagIds.length &&
+              !filter.trashOnly
                 ? 'active'
                 : ''
             }
@@ -317,6 +325,17 @@ export function Sidebar({ open: visible, onClose, onSettings, onOrganize }: Prop
             <Library />
             All notes
             <small className="row-count">{counts.all.toLocaleString()}</small>
+          </button>
+          <button
+            className={screen === 'links' ? 'active' : ''}
+            onClick={() => {
+              onClose();
+              onOrganize('links');
+            }}
+            title="The notes that are joined by links, as a picture"
+          >
+            <Waypoints />
+            Linked notes
           </button>
           <button
             onClick={() => {

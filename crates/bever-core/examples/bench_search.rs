@@ -106,12 +106,23 @@ fn main() -> Result<()> {
         .map(|index| library.ensure_notebook(&format!("Notebook {index}"), None))
         .collect::<Result<Vec<_>>>()?;
     let started = Instant::now();
+    let mut made: Vec<String> = Vec::with_capacity(count);
     for index in 0..count {
         let notebook = &notebooks[random.next() % notebooks.len()];
         let note = library.create_note(Some(notebook))?;
-        let paragraphs = (0..6)
+        let mut paragraphs = (0..6)
             .map(|_| format!("<p>{}</p>", random.words(40)))
             .collect::<String>();
+        // Every other note leads to one or two of the notes before it.
+        if index % 2 == 1 {
+            for _ in 0..1 + random.next() % 2 {
+                let target = &made[random.next() % made.len()];
+                paragraphs.push_str(&format!(
+                    r#"<p><a href="bever://note/{target}">see also</a></p>"#
+                ));
+            }
+        }
+        made.push(note.id.clone());
         let tags = (0..random.next() % 4)
             .map(|_| format!("tag-{}", random.next() % 60))
             .collect::<Vec<_>>();
@@ -179,6 +190,29 @@ fn measure(library: &Library, count: usize, queries: &[&str]) -> Result<()> {
                 ""
             }
         );
+    }
+    // The links between notes. The first asking reads the notes that have
+    // links in them; after that, only what was written since is read.
+    let started = Instant::now();
+    let graph = library.link_graph()?;
+    println!(
+        "the graph of links, asked for the first time: {:.1} ms; {} notes, {} links",
+        started.elapsed().as_secs_f64() * 1000.0,
+        graph.notes.len(),
+        graph.links.len() / 2
+    );
+    timed("the graph of links, asked for again", 20, || {
+        library.link_graph()
+    })?;
+    for kind in ["notelinks", "excel", "pdf"] {
+        let page = timed(&format!("first page, contains {kind}"), 5, || {
+            library.list_notes(&NoteFilter {
+                contains: Some(kind.to_owned()),
+                limit: 60,
+                ..NoteFilter::default()
+            })
+        })?;
+        println!("    {} notes", page.total);
     }
     Ok(())
 }

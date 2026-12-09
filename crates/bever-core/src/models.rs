@@ -426,3 +426,22 @@ pub struct SyncProgress {
     #[serde(default)]
     pub retries: u64,
 }
+
+/// A note that is joined to another by a link, as the graph of links draws it.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct LinkedNote {
+    pub id: String,
+    pub title: String,
+    pub notebook_id: String,
+}
+
+/// The notes that are joined by links, and the links between them.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct LinkGraph {
+    pub notes: Vec<LinkedNote>,
+    /// Two numbers for each link: the place among `notes` of the note it is
+    /// in, and of the note it leads to.
+    pub links: Vec<u32>,
+}

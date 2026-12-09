@@ -28,6 +28,7 @@ Bever is an independent project. It is not affiliated with, endorsed by, or spon
 - The list of notes shows each note by its largest picture, by the one you choose from a picture's menu (**Use as note thumbnail**), or by none: the thumbnail is taken away, and brought back, in the note's information.
 - A note is pinned to the top of its notebook from its header, from its information, or for several notes at once from the list. The one pinned last stands first.
 - Tags nest inside tags, as deep as you like, and a notebook belongs to a stack; both are shown as they are, and names are listed with their numbers read as numbers (`note-2` before `note-10`).
+- **Linked notes** is a picture of the notes that are joined by links: a dot for each note, larger the more it is joined to, and a line for each link. It is moved with a finger or the mouse and made larger with two fingers, the wheel or its buttons; a note that is chosen says where it is kept, lists what it links to and what links to it, and is opened from there. It is drawn for as many linked notes as a library has: thousands are arranged in a few seconds, in the background.
 - **Notebooks** and **Tags** each have a screen of their own, reached from their heading in the sidebar: find one by name, unfold a stack or a tag that was found to what is in it, see how many notes each has, and rename, move, or delete it.
 
 **Editing**
@@ -82,7 +83,7 @@ Bever is an independent project. It is not affiliated with, endorsed by, or spon
 
 - **Shell:** Tauri 2
 - **Native core:** Rust, SQLite, `rusqlite`, `quick-xml`
-- **UI:** React, TypeScript, TipTap, Zustand
+- **UI:** React, TypeScript, TipTap, Zustand; `d3-force` arranges the picture of linked notes
 - **Storage adapters:** pCloud's official HTTPS API, Google Drive's, and WebDAV; access tokens and passwords are kept in the operating system credential vault
 
 The Rust core does not depend on React or Tauri and can be reused by future Linux, macOS, and iOS shells.
@@ -174,7 +175,7 @@ Importing again brings notes up to date, whichever way they came. A note that ha
 
 Attachments are streamed from the export into the library, so the memory an import needs does not grow with the size of an attachment. A 921 MiB export imports in about 7 seconds with a peak of 14 MiB on the development machine.
 
-Links between notes are connected after the import. Notes from the Evernote application carry their identifiers, and their links are connected by them. Current Evernote exports do not contain note identifiers, so a link is matched by the title it shows, and only when exactly one note has that title. A link to a note you import later is connected when that note arrives. A link that cannot be matched searches for its text when clicked. A link that says nothing but the address of its note, as Evernote writes some, is shown by the title that note has now, as Evernote shows it; the note itself is left saying the address.
+Links between notes are connected after the import. Notes from the Evernote application carry their identifiers, and their links are connected by them. Current Evernote exports do not contain note identifiers, so a link is matched by the title it shows, and only when exactly one note has that title. A link to a note you import later is connected when that note arrives. A link that cannot be matched searches for its text when clicked. A link that says nothing but the address of its note, as Evernote writes some, is shown by the title that note has now, as Evernote shows it; the note itself is left saying the address. A link to a note of the library has the outline of a note before its words, by which it is known from a link to the web.
 
 Images that live on other websites are not fetched until you ask for them in the note, or always if you turn on **Settings & sync → Images from the web**.
 
@@ -196,7 +197,10 @@ created:2026-01-01..2026-12-31
 updated:week                 changed since the start of this week
 created:day-1                created since yesterday
 resource:image/*
-contains:checklist           also images, audio, video, pdf, files, code, tables, links
+contains:checklist           what is written in the note; also table, code, links, notelinks,
+                             weblinks, encrypted
+contains:excel               what is attached; also files, images, audio, video, pdf, word,
+                             powerpoint, markdown, text, archive
 todo:false                   has an unticked checkbox
 any: alpha beta              either word
 ```
@@ -204,6 +208,8 @@ any: alpha beta              either word
 Supported operators are `intitle:`, `tag:`, `notebook:`, `stack:`, `created:`, `updated:`, `resource:`, `contains:`, `source:`, `todo:`, `encryption:`, a leading `-` to exclude, and a leading `any:` to match any term instead of all. An unquoted word also finds words that begin with it; put it in quotes for an exact match. Dates may be written `2026-01-31` or `20260131`, or as `day`, `week`, `month`, or `year` with an optional `-N`. Text containing a colon, such as `10:30`, is searched as written.
 
 `any:` is about the words in the search box. Whether a note must have all of the tags ticked in the filter panel or any of them is chosen in the panel, and the two are independent: `any: alpha beta` with two tags ticked and **All of them** finds the notes that have both tags and either word.
+
+The filter panel offers the same kinds under **Contains**. An attached file is known by what it says it is or by the end of its name: `contains:excel` finds `.xlsx`, `.xls`, `.ods` and `.csv`, `contains:word` finds `.docx`, `.doc`, `.odt` and `.rtf`, `contains:powerpoint` finds `.pptx`, `.ppt` and `.odp`, and `contains:archive` finds `.zip`, `.7z`, `.rar`, `.gz` and `.tar`. `contains:notelinks` finds notes with a link to another note, `contains:weblinks` those with a link to the web.
 
 Search runs entirely against the local SQLite index.
 

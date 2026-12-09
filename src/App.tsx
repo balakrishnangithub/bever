@@ -6,6 +6,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { DialogHost } from './components/Dialog';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { ImportDialog } from './components/ImportDialog';
+import { LinkGraphScreen } from './components/LinkGraph';
 import { NoteList } from './components/NoteList';
 import { NoteWorkspace } from './components/NoteWorkspace';
 import { Organizer } from './components/Organizer';
@@ -37,7 +38,8 @@ export function App() {
   const selectedNoteId = useLibraryStore((state) => state.selectedNote?.id ?? null);
   const hasSelectedNote = selectedNoteId !== null;
   // Where one is in the library is the library's to say: the screen of
-  // notebooks or of tags, and whether the open note is in front of the list.
+  // notebooks, of tags or of the links between notes, and whether the open
+  // note is in front of the list.
   const organizing = useLibraryStore((state) => state.screen);
   const reading = useLibraryStore((state) => state.reading);
   const showScreen = useLibraryStore((state) => state.showScreen);
@@ -277,7 +279,11 @@ export function App() {
           onToggleFocus={toggleFocus}
         />
       </ErrorBoundary>
-      {organizing && <Organizer key={organizing} kind={organizing} onClose={() => showScreen(null)} />}
+      {organizing === 'links' ? (
+        <LinkGraphScreen onClose={() => showScreen(null)} />
+      ) : (
+        organizing && <Organizer key={organizing} kind={organizing} onClose={() => showScreen(null)} />
+      )}
       {syncActive && (
         <button
           className="global-sync-indicator"

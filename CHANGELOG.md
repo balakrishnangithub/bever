@@ -1,5 +1,41 @@
 # Changelog
 
+## 1.9.0 — 2026-12-10
+
+The notes that are joined by links can be seen as a picture, drawn for as many of them as a library has. A list of notes can be narrowed to more kinds of what the notes have in them: links to notes, links to the web, and the kinds of attached file by name. And three things that were asked for after 1.8.3: a link to a note is told from a link to the web, the tags in the heading of a list are joined by a word that is not taken for part of a name, and a heading stays a heading however much it names.
+
+### Added
+
+- **A picture of the notes that are joined by links.** **Linked notes**, under **All notes** in the sidebar, shows every note that leads to another or is led to as a dot, larger the more notes it is joined to, with a line for each link, so that what belongs together stands together and what everything leads to is in the middle of it. A finger or the mouse moves the picture; two fingers, the wheel or the buttons make it larger and smaller; the notes are named as far as there is room, the ones with most links first, and all of them once they are looked at closely, each with its notebook under its name. A note that is touched or clicked says its title and where it is kept, lists what it links to and what links to it, and is opened from there; each note in those lists is chosen in turn by a touch, which is also how the picture is gone through without seeing it. A note is found by its title in the field above. Back from a note that was opened returns to the picture as it was left. The trash is left out, and so are links to notes that are gone.
+- **It is made for many notes.** The links are kept in a table of their own, which the database itself keeps note of changes for, so that asking for the picture reads the notes written since the last time and no others: in a library of 4,841 notes the first asking took 58 ms and every later one about 1 ms. The notes are arranged away from the page, which can be used meanwhile, and the picture is drawn on one surface and only as far as it is in sight. Five thousand linked notes are arranged in about five seconds and drawn in under two milliseconds on the computer this was measured on; fifty thousand are arranged in half a minute, with the picture to be used meanwhile, and drawn in seven.
+- **More kinds of content to filter by.** **Contains** in the filter had images, audio, video, PDF, attachments, checklists, tables, code blocks and links. It now also has **Links to notes**, **Links to the web** and **Encrypted text** among what is written in a note, and among what is attached **Documents (Word)**, **Spreadsheets (Excel)**, **Presentations (PowerPoint)**, **Markdown files**, **Text files** and **Archives (zip)**, under two headings. A file is known by what it says it is or by the end of its name, since a file that came through another program often says only that it is a file; the formats of LibreOffice count with those of Office, and CSV with the spreadsheets. In the search box these are `contains:notelinks`, `weblinks`, `encrypted`, `word`, `excel`, `powerpoint`, `markdown`, `text` and `archive`.
+
+### Changed
+
+- **A link to another note is known from a link to the web.** The two looked the same. A link to a note of the library now has the outline of a note before its words, the same one as on **Open note**; a link to the web, or to a note of Evernote that was not imported, has none. The mark is drawn by Bever and is no part of the note: nothing changes in what is stored, synchronized or exported.
+- **The tags in the heading of a list are joined by one kind of word, set apart from their names.** With several tags ticked the heading joined their names with "+" when all were asked for and with "or" when any was, in the letters of the names, so that either could be read as part of a name. It is now a word in both cases, "and" or "or", smaller and lighter than the names.
+- **More than three tags are counted in the heading, not named.** With many tags ticked on a telephone the heading named every one and took the whole screen, over the search box and the list. It now says "Any of 36 tags" or "All of 36 tags"; the names are in the filter, where the ticked tags come first, and a pointer that rests on the heading is shown all of them.
+
+### Fixed
+
+- **The heading of a list is never more than four lines on a telephone or a tablet.** Since 1.8.3 a long name goes on in the next line there, without an end to it: a name of 255 letters, the longest there can be, pushed the search box out of its place. After four lines the name is cut with three dots; the drawer shows all of it.
+
+### Compatibility
+
+Nothing changes in the notes of a library or in the folder of a storage. The library's database gains two tables for the links between notes, which hold nothing that the notes do not, and three triggers in plain SQL that keep them; an earlier version opens the same library, does not read them, and keeps them in step while it writes.
+
+The application now carries `d3-force` (ISC licence) for arranging the picture.
+
+### What was verified
+
+On a telephone (Android 17, a screen that is drawn 120 times a second), in a copy of the application installed beside the one in use under an id of its own, with a library of made-up notes and nothing else: the picture of linked notes with real touches and swipes, two fingers, the keyboard and Back; the new kinds of the filter, chosen in Android's own list, which shows the two headings; the heading of a list of tags; a long heading; and the mark of a link to a note. With 3,000 linked notes the links were read in about a second, the notes were at rest four seconds after the tap, and the screen drew every 8 ms throughout, as fast as it can. With 20,000 the reading took as long, the notes were at rest after twenty seconds, during which a note was found and chosen, and the screen still drew every 8 ms while the picture was moved, with all of it in sight and looked at closely.
+
+On a computer: 236 tests of the Rust core, 13 of the round trip and 29 of the shell; 319 of the interface; the browser check, which now also opens the picture in a wide window and on a telephone's, goes through it by touch, mouse and keyboard, and draws five thousand notes; 32 checks of the Windows application, among them a link made while writing, the filter by it, and the picture; and 24 of its synchronization. `cargo audit`, `cargo deny`, `npm audit` with the signatures, `osv-scanner` and `gitleaks` found nothing new.
+
+### Not verified
+
+On a tablet. On the telephone with a library of one's own, which was not touched.
+
 ## 1.8.3 — 2026-12-09
 
 Bever was tried in full on a tablet, upright and on its side, where it had only been on a telephone and a computer before. A tablet on its side has the wide layout of a computer under a finger, with a keyboard on the screen over half of it, and that had not been met. What it showed is put right here, together with three things that were asked for: choosing several tags in the filter without typing again, the box that ticks a note in the middle of the note, and names too long for their row shown whole.

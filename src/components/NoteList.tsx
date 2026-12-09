@@ -17,11 +17,12 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 
 import { isNative, thumbnailUrl } from '../lib/api';
 import { dialogs } from '../lib/dialogs';
 import { snippetParts } from '../lib/snippet';
+import { tagHeading } from '../lib/tagHeading';
 import { useBackCloses } from '../lib/useBackCloses';
 import { useLibraryStore } from '../store/useLibraryStore';
 import type { NoteOrganizationAction, NoteSummary } from '../types';
@@ -110,17 +111,22 @@ export function NoteList({ onOpenSidebar }: { onOpenSidebar: () => void }) {
     scrollRef.current?.scrollTo({ top: 0 });
   }, [listingKey]);
 
+  // A list that is of tags and of no other place is headed by its tags.
+  const byTags =
+    filter.tagIds.length > 0 && !filter.trashOnly && !filter.notebookId && !filter.stackId
+      ? tagHeading(
+          overview.tags.filter((tag) => filter.tagIds.includes(tag.id)).map((tag) => tag.name),
+          filter.tagMatch,
+        )
+      : null;
   const title = filter.trashOnly
     ? 'Trash'
     : filter.notebookId
       ? overview.notebooks.find((item) => item.id === filter.notebookId)?.name
       : filter.stackId
         ? overview.stacks.find((item) => item.id === filter.stackId)?.name
-        : filter.tagIds.length
-          ? overview.tags
-              .filter((tag) => filter.tagIds.includes(tag.id))
-              .map((tag) => tag.name)
-              .join(filter.tagMatch === 'any' ? ' or ' : ' + ')
+        : byTags
+          ? byTags.whole
           : 'All notes';
   // Until a listing has arrived it is not known to be empty.
   const waiting = listLoading && total === 0;
@@ -190,10 +196,16 @@ export function NoteList({ onOpenSidebar }: { onOpenSidebar: () => void }) {
         <div>
           <p className="eyebrow">Library</p>
           <h1 title={title ?? undefined}>
-            {filter.tagIds.length > 0 && !filter.trashOnly && !filter.notebookId && !filter.stackId && (
-              <Tag className="title-icon" aria-label="Tag" />
-            )}
-            {title ?? 'Notes'}{' '}
+            {byTags && <Tag className="title-icon" aria-label="Tag" />}
+            {byTags
+              ? (byTags.summary ??
+                byTags.names.map((name, index) => (
+                  <Fragment key={`${index}:${name}`}>
+                    {index > 0 && <i className="title-joint"> {byTags.joint} </i>}
+                    {name}
+                  </Fragment>
+                )))
+              : (title ?? 'Notes')}{' '}
             {!waiting && <span aria-label={`${total} notes`}>{total.toLocaleString()}</span>}
           </h1>
         </div>

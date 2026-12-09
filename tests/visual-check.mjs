@@ -255,9 +255,25 @@ try {
   const anyOfThem = page.getByRole('radio', { name: 'Any of them', exact: true });
   const allOfThem = page.getByRole('radio', { name: 'All of them', exact: true });
   await expect(allOfThem).toBeChecked();
-  await expect(page.locator('.notes-header h1')).toContainText('bulk-test + second-tag');
+  await expect(page.locator('.notes-header h1')).toContainText('bulk-test and second-tag');
   await anyOfThem.check();
   await expect(page.locator('.notes-header h1')).toContainText('bulk-test or second-tag');
+  // The word between two tags is not part of either name, and does not look
+  // it: smaller and lighter than the names, and not in their colour.
+  const joint = page.locator('.notes-header h1 .title-joint');
+  await expect(joint).toHaveText('or');
+  const apart = await joint.evaluate((element) => {
+    const word = getComputedStyle(element);
+    const name = getComputedStyle(element.parentElement);
+    return {
+      smaller: parseFloat(word.fontSize) < parseFloat(name.fontSize),
+      lighter: Number(word.fontWeight) < Number(name.fontWeight),
+      coloured: word.color !== name.color,
+      upright: word.fontStyle === 'normal',
+    };
+  });
+  expect(apart).toEqual({ smaller: true, lighter: true, coloured: true, upright: true });
+  await expect(page.locator('.notes-header h1')).toHaveAttribute('title', 'bulk-test or second-tag');
   await expect(page.locator('.note-card')).toHaveCount(2);
   await expect(tagRows.filter({ hasText: 'testing' }).locator('small')).toHaveText('1');
   await page.getByLabel('testing', { exact: true }).check();
@@ -3347,7 +3363,23 @@ try {
     await tagged.getByLabel('Clear the tag search').tap();
     // With nothing typed the chosen tags come first, by name.
     await expect(rows.first()).toContainText('Topic 0100');
+    // More tags than a heading can name are counted in it, and the heading
+    // is as tall as with one: the names are here, where they were chosen.
+    const header = tagged.locator('.notes-header');
+    const few = (await header.boundingBox()).height;
+    await rows.nth(2).locator('input').tap();
+    await expect(tagged.getByRole('button', { name: /Filters/ })).toContainText('3');
+    await expect(tagged.locator('.notes-header h1 .title-joint')).toHaveCount(2);
+    await rows.nth(3).locator('input').tap();
+    await rows.nth(4).locator('input').tap();
+    await expect(tagged.getByRole('button', { name: /Filters/ })).toContainText('5');
+    await expect(tagged.locator('.notes-header h1')).toContainText('Any of 5 tags');
+    await expect(tagged.locator('.notes-header h1 .title-joint')).toHaveCount(0);
+    expect((await header.boundingBox()).height).toBeLessThanOrEqual(few);
+    await expect(rows.nth(4).locator('input')).toBeChecked();
+    await tagged.screenshot({ path: 'test-results/bever-phone-tag-many.png' });
     await tagged.getByRole('radio', { name: 'All of them', exact: true }).tap();
+    await expect(tagged.locator('.notes-header h1')).toContainText('All of 5 tags');
     await tagged.getByRole('button', { name: /^Show all \d+ tags$/ }).tap();
     await expect(tagged.getByLabel('Zulu time', { exact: true })).toBeAttached();
     await tagged.getByRole('button', { name: 'Clear filters', exact: true }).tap();
@@ -4074,6 +4106,31 @@ try {
       true,
     );
     await tablet.screenshot({ path: 'test-results/bever-phone-long-heading.png' });
+    // A name as long as a name may be: the heading is four lines of it and
+    // no more, and what is under the heading stays under it.
+    const longest = 'Every word of a name that goes on and on '.repeat(7).trim().slice(0, 255);
+    await tablet.getByLabel('Open navigation').tap();
+    await tablet.getByLabel('New notebook').tap();
+    await tablet.locator('.modal input').fill(longest);
+    await tablet.locator('.modal input').press('Enter');
+    await expect(tablet.locator('.modal')).toHaveCount(0);
+    if (!(await tablet.locator('.sidebar').evaluate((element) => element.classList.contains('is-open')))) {
+      await tablet.getByLabel('Open navigation').tap();
+    }
+    await tablet.locator('.sidebar .notebook-row .tree-row', { hasText: longest }).tap();
+    await expect(tablet.locator('.notes-header h1')).toContainText(longest.slice(0, 30));
+    const heading = await tablet.locator('.notes-header h1').evaluate((element) => {
+      const style = getComputedStyle(element);
+      const line = parseFloat(style.lineHeight) || parseFloat(style.fontSize) * 1.2;
+      return { lines: element.clientHeight / line, more: element.scrollHeight > element.clientHeight + 1 };
+    });
+    expect(heading.lines, 'the heading is four lines at most').toBeLessThan(4.6);
+    expect(heading.more, 'and the name goes on past them').toBe(true);
+    const headerEnd = await tablet
+      .locator('.notes-header')
+      .evaluate((element) => element.getBoundingClientRect().bottom);
+    expect((await tablet.locator('.search-wrap').boundingBox()).y).toBeGreaterThanOrEqual(headerEnd - 1);
+    await tablet.screenshot({ path: 'test-results/bever-phone-longest-heading.png' });
     await context.close();
   }
 
@@ -4129,6 +4186,16 @@ try {
       'Lossless ENEX import',
       'an example',
     ]);
+    // A link to a note has the mark of a note before its words; a link to
+    // the web, or to a note that was not imported, has none. The mark is
+    // drawn, and is no part of what the link says.
+    const marked = await links.evaluateAll((all) =>
+      all.map((link) => {
+        const before = getComputedStyle(link, '::before');
+        return before.content !== 'none' && before.maskImage !== 'none' && parseFloat(before.paddingLeft) > 8;
+      }),
+    );
+    expect(marked).toEqual([true, true, true, true, true, false, false, false, false]);
     await linked.screenshot({ path: `test-results/bever-links-${touch ? 'phone' : 'wide'}.png` });
 
     // To a note, by words and by its address; Back is the note the link is in.
@@ -4209,6 +4276,232 @@ try {
       await expect(links.nth(1)).toHaveText('Runny nose, day three');
     }
     await context.close();
+  }
+
+  // What a list is narrowed to by what the notes have in them: kinds of
+  // attached file and kinds of link, chosen under two headings.
+  {
+    const kinds = await browser.newPage({ viewport: { width: 1360, height: 900 } });
+    kinds.on('pageerror', (error) => errors.push(error.message));
+    await kinds.goto('http://127.0.0.1:7100/?demoLinks&demoFiles', { waitUntil: 'domcontentloaded' });
+    await kinds.locator('.loading-screen').waitFor({ state: 'detached', timeout: 90000 });
+    await kinds.getByRole('button', { name: /Filters/ }).click();
+    const contains = kinds.getByLabel('Contains');
+    expect(
+      await contains.locator('optgroup').evaluateAll((groups) => groups.map((group) => group.label)),
+    ).toEqual(['Written in the note', 'Attached to the note']);
+    const cards = kinds.locator('.note-card');
+    const titles = async () => (await cards.locator('h2').allInnerTexts()).sort();
+    for (const [kind, expected] of [
+      ['Markdown files', ['Files to read']],
+      ['Spreadsheets (Excel)', ['Files to read']],
+      ['Archives (zip)', ['Files to read']],
+      ['Presentations (PowerPoint)', []],
+      ['Links to notes', ['Bring your notes along', 'Links to notes', 'Runny nose, day two']],
+    ]) {
+      await contains.selectOption({ label: kind });
+      await expect(cards).toHaveCount(expected.length);
+      expect(await titles(), `notes with: ${kind}`).toEqual(expected);
+    }
+    await contains.selectOption({ label: 'Links to the web' });
+    expect(await titles()).toContain('Links to notes');
+    expect(await titles()).not.toContain('Runny nose, day two');
+    await kinds.screenshot({ path: 'test-results/bever-contains-kinds.png' });
+    await kinds.close();
+  }
+
+  // The notes that are joined by links, as a picture: in a wide window and
+  // on a phone.
+  for (const [name, viewport, touch] of [
+    ['a wide window', { width: 1360, height: 900 }, false],
+    ['a phone', { width: 412, height: 915 }, true],
+  ]) {
+    const context = await browser.newContext({ viewport, hasTouch: touch, isMobile: touch });
+    const graph = await context.newPage();
+    graph.on('pageerror', (error) => errors.push(error.message));
+    graph.on('console', (message) => {
+      if (message.type() === 'error') errors.push(message.text());
+    });
+    await graph.goto('http://127.0.0.1:7100/?demoLinks', { waitUntil: 'domcontentloaded' });
+    await graph.locator('.loading-screen').waitFor({ state: 'detached', timeout: 90000 });
+    const press = (locator) => (touch ? locator.tap() : locator.click());
+    const goBack = () =>
+      touch ? graph.evaluate(() => window.history.back()) : graph.keyboard.press('Alt+ArrowLeft');
+    const openScreen = async () => {
+      if (touch) await press(graph.getByLabel('Open navigation'));
+      await press(graph.getByRole('button', { name: 'Linked notes', exact: true }));
+    };
+    await openScreen();
+    const screen = graph.locator('.link-graph');
+    const canvas = screen.locator('canvas');
+    const card = screen.locator('.graph-card');
+    const find = screen.getByLabel('Find a linked note');
+    // The notes of the demo that lead to each other: the trash, a note that
+    // is gone, and a note's link to itself are no part of it.
+    await expect(screen.locator('h1')).toContainText('Linked notes');
+    await expect(screen.locator('h1 span')).toHaveText('4 notes · 3 links');
+    await expect(canvas).toBeVisible();
+    await expect(screen.locator('.graph-status')).toHaveCount(0, { timeout: 20000 });
+    // Something is drawn: not every point of the picture is the ground.
+    // Named in the picture: all four where there is room, and on a phone
+    // all but one that would be written over another.
+    await expect
+      .poll(async () => Number(await canvas.getAttribute('data-named')))
+      .toBeGreaterThanOrEqual(touch ? 3 : 4);
+    const inked = () =>
+      canvas.evaluate((element) => {
+        const { data } = element.getContext('2d').getImageData(0, 0, element.width, element.height);
+        let points = 0;
+        for (let at = 3; at < data.length; at += 4) if (data[at] > 0) points += 1;
+        return points;
+      });
+    expect(await inked(), `${name}: the picture has something in it`).toBeGreaterThan(400);
+    await graph.screenshot({ path: `test-results/bever-graph-${touch ? 'phone' : 'wide'}.png` });
+
+    // A note is found by its title, and chosen: where it is kept, and what
+    // it leads to and is led to from.
+    await find.fill('links to');
+    const foundNotes = screen.locator('.graph-found button');
+    await expect(foundNotes).toHaveCount(1);
+    await expect(foundNotes.first()).toContainText('Links to notes');
+    await expect(foundNotes.first()).toContainText('Inbox');
+    await expect(foundNotes.first()).toContainText('2 links');
+    await press(foundNotes.first());
+    await expect(find).toHaveValue('');
+    await expect(card.locator('h2')).toHaveText('Links to notes');
+    await expect(card.locator('.graph-card-place')).toHaveText('Inbox');
+    const listed = (heading) =>
+      card.locator('section', { has: graph.locator('h3', { hasText: heading }) }).locator('li button');
+    await expect(listed('Links to')).toHaveText(['Welcome to Bever', 'Runny nose, day two']);
+    await expect(listed('Linked from')).toHaveText(['Runny nose, day two']);
+    await checkFullyInViewport(graph, card);
+    if (touch) {
+      // Under a finger its buttons are as tall as a finger needs.
+      expect((await card.locator('.graph-card-open').boundingBox()).height).toBeGreaterThanOrEqual(40);
+      expect((await listed('Links to').first().boundingBox()).height).toBeGreaterThanOrEqual(36);
+      expect(
+        (await screen.locator('.graph-zoom button').first().boundingBox()).height,
+      ).toBeGreaterThanOrEqual(42);
+    }
+    await graph.screenshot({ path: `test-results/bever-graph-card-${touch ? 'phone' : 'wide'}.png` });
+
+    // The note was brought to where the card leaves it in sight: a touch or
+    // a click there chooses it again once it was let go.
+    const box = await canvas.boundingBox();
+    const at = touch
+      ? { x: box.x + box.width * 0.5, y: box.y + box.height * 0.28 }
+      : { x: box.x + box.width * 0.38, y: box.y + box.height * 0.5 };
+    await press(card.getByLabel('Close'));
+    await expect(card).toHaveCount(0);
+    if (touch) await graph.touchscreen.tap(at.x, at.y);
+    else await graph.mouse.click(at.x, at.y);
+    await expect(card.locator('h2')).toHaveText('Links to notes');
+    // And beside it, on nothing, lets it go.
+    // In a corner of the picture, away from every note.
+    if (touch) await graph.touchscreen.tap(box.x + 6, box.y + 6);
+    else await graph.mouse.click(box.x + 6, box.y + 6);
+    await expect(card).toHaveCount(0);
+
+    // Larger, smaller, and all of it again.
+    const zoom = async () => Number(await canvas.getAttribute('data-zoom'));
+    const whole = await zoom();
+    await press(screen.getByLabel('Larger'));
+    await expect.poll(zoom).toBeGreaterThan(whole * 1.3);
+    await press(screen.getByLabel('Smaller'));
+    await press(screen.getByLabel('Smaller'));
+    await expect.poll(zoom).toBeLessThan(whole * 0.8);
+    await press(screen.getByLabel('Show all'));
+    await expect.poll(zoom).toBeCloseTo(whole, 3);
+    if (!touch) {
+      // The wheel makes it larger about the mouse, and does not move the page.
+      await graph.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+      await graph.mouse.wheel(0, -300);
+      await expect.poll(zoom).toBeGreaterThan(whole * 1.2);
+      expect(await graph.evaluate(() => window.scrollY)).toBe(0);
+      // With the keyboard: all of it again, and larger.
+      await canvas.focus();
+      await graph.keyboard.press('0');
+      await expect.poll(zoom).toBeCloseTo(whole, 3);
+      await graph.keyboard.press('+');
+      await expect.poll(zoom).toBeGreaterThan(whole * 1.2);
+      await graph.keyboard.press('0');
+    }
+
+    if (touch) {
+      // Back lets go of a note that was chosen here, and stays on the screen.
+      await find.fill('welcome');
+      await press(foundNotes.first());
+      await expect(card.locator('h2')).toHaveText('Welcome to Bever');
+      await goBack();
+      await expect(card).toHaveCount(0);
+      await expect(screen).toBeVisible();
+    }
+    // From a note to one it is joined to, by the card; and into the note.
+    await find.fill('welcome');
+    await press(foundNotes.first());
+    await expect(card.locator('h2')).toHaveText('Welcome to Bever');
+    await press(listed('Linked from').filter({ hasText: 'Links to notes' }));
+    await expect(card.locator('h2')).toHaveText('Links to notes');
+    await press(card.locator('.graph-card-open'));
+    await expect(screen).toHaveCount(0);
+    await expect(graph.getByLabel('Note title')).toHaveValue('Links to notes');
+    // Back is the picture, as it was left: the same note chosen.
+    await goBack();
+    await expect(card.locator('h2')).toHaveText('Links to notes');
+    await expect(canvas).toBeVisible();
+    // The note is chosen because it was, not because it was chosen now:
+    // Back does not stop for it, and leaves the screen. Escape lets go of
+    // it first.
+    if (touch) {
+      await goBack();
+    } else {
+      await graph.keyboard.press('Escape');
+      await expect(card).toHaveCount(0);
+      await expect(screen).toBeVisible();
+      await graph.keyboard.press('Escape');
+    }
+    await expect(screen).toHaveCount(0);
+    await context.close();
+  }
+
+  // More linked notes than a library usually has: five thousand. The
+  // picture is there at once and can be used while the notes are still
+  // being arranged, which is done away from the page; a drawing takes a
+  // small part of the time between two frames.
+  {
+    const many = await browser.newPage({ viewport: { width: 1360, height: 900 } });
+    many.on('pageerror', (error) => errors.push(error.message));
+    await many.goto('http://127.0.0.1:7100/?demoGraph=5000', { waitUntil: 'domcontentloaded' });
+    await many.locator('.loading-screen').waitFor({ state: 'detached', timeout: 90000 });
+    await many.getByRole('button', { name: 'Linked notes', exact: true }).click();
+    const canvas = many.locator('.link-graph canvas');
+    await expect(many.locator('.link-graph h1 span')).toContainText('5,000 notes');
+    await expect(many.locator('.graph-status')).toContainText('Arranging');
+    // While that goes on, the page answers: a note is found and chosen.
+    await many.getByLabel('Find a linked note').fill('contents 00001');
+    await many.locator('.graph-found button').first().click();
+    await expect(many.locator('.graph-card h2')).toHaveText('Contents 00001');
+    await expect(many.locator('.graph-card h3').first()).toContainText('10');
+    await many.locator('.graph-card').getByLabel('Close').click();
+    await many.getByLabel('Show all').click();
+    await expect(many.locator('.graph-status')).toHaveCount(0, { timeout: 120000 });
+    // Not every note is named from afar, and no drawing is slow.
+    expect(Number(await canvas.getAttribute('data-named'))).toBeGreaterThan(20);
+    expect(Number(await canvas.getAttribute('data-named'))).toBeLessThanOrEqual(110);
+    const slowest = await many.evaluate(async () => {
+      const element = document.querySelector('.link-graph canvas');
+      const buttons = document.querySelectorAll('.graph-zoom button');
+      let slowest = 0;
+      for (let turn = 0; turn < 10; turn += 1) {
+        buttons[turn % 2].click();
+        await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+        slowest = Math.max(slowest, Number(element.dataset.drawn));
+      }
+      return slowest;
+    });
+    expect(slowest, 'a drawing of five thousand notes, in milliseconds').toBeLessThan(12);
+    await many.screenshot({ path: 'test-results/bever-graph-many.png' });
+    await many.close();
   }
 
   // What a search of the tags finds can be unfolded, wide: a tag, to the

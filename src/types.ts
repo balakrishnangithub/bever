@@ -182,6 +182,23 @@ export interface SavedNote {
   conflictCopy: string | null;
 }
 
+/** A note that is joined to another by a link, as the graph of links draws it. */
+export interface LinkedNote {
+  id: string;
+  title: string;
+  notebookId: string;
+}
+
+/** The notes that are joined by links, and the links between them. */
+export interface LinkGraph {
+  notes: LinkedNote[];
+  /**
+   * Two numbers for each link: the place among `notes` of the note it is
+   * in, and of the note it leads to.
+   */
+  links: number[];
+}
+
 export type NoteSort =
   'relevance' | 'updatedDesc' | 'updatedAsc' | 'createdDesc' | 'createdAsc' | 'titleAsc' | 'titleDesc';
 

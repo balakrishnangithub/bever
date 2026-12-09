@@ -1159,8 +1159,107 @@ fn compile_term(term: &Term) -> Result<Option<(String, Vec<SqlValue>)>> {
     Ok(Some((sql, parameters)))
 }
 
+/// A kind of file among a note's attachments: by what the file says it is,
+/// or by the end of its name, since a file that came through another
+/// program often says only that it is a file.
+struct FileKind {
+    /// What `contains:` is asked for, the first being the name it goes by.
+    names: &'static [&'static str],
+    mimes: &'static [&'static str],
+    /// The ends of file names, in small letters and without the dot.
+    extensions: &'static [&'static str],
+}
+
+/// The kinds of file `contains:` knows, besides pictures, sound, film and
+/// PDF, which are told by what the file says it is alone.
+const FILE_KINDS: &[FileKind] = &[
+    FileKind {
+        names: &["word", "doc", "docx", "document", "documents"],
+        mimes: &[
+            "application/msword",
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            "application/vnd.ms-word.document.macroenabled.12",
+            "application/vnd.oasis.opendocument.text",
+            "application/rtf",
+            "text/rtf",
+        ],
+        extensions: &["doc", "docx", "docm", "odt", "rtf"],
+    },
+    FileKind {
+        names: &["excel", "xls", "xlsx", "spreadsheet", "spreadsheets"],
+        mimes: &[
+            "application/vnd.ms-excel",
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            "application/vnd.ms-excel.sheet.macroenabled.12",
+            "application/vnd.oasis.opendocument.spreadsheet",
+            "text/csv",
+        ],
+        extensions: &["xls", "xlsx", "xlsm", "ods", "csv"],
+    },
+    FileKind {
+        names: &["powerpoint", "ppt", "pptx", "presentation", "presentations"],
+        mimes: &[
+            "application/vnd.ms-powerpoint",
+            "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+            "application/vnd.openxmlformats-officedocument.presentationml.slideshow",
+            "application/vnd.oasis.opendocument.presentation",
+        ],
+        extensions: &["ppt", "pptx", "pps", "ppsx", "odp"],
+    },
+    FileKind {
+        names: &["markdown", "md"],
+        mimes: &["text/markdown", "text/x-markdown"],
+        extensions: &["md", "markdown"],
+    },
+    FileKind {
+        names: &["text", "txt", "textfile", "textfiles"],
+        mimes: &["text/plain"],
+        extensions: &["txt"],
+    },
+    FileKind {
+        names: &["archive", "archives", "zip"],
+        mimes: &[
+            "application/zip",
+            "application/x-zip-compressed",
+            "application/x-7z-compressed",
+            "application/vnd.rar",
+            "application/x-rar-compressed",
+            "application/gzip",
+            "application/x-gzip",
+            "application/x-tar",
+        ],
+        extensions: &["zip", "7z", "rar", "gz", "tgz", "tar"],
+    },
+];
+
+/// Whether a note has an attachment of this kind. Everything in it is
+/// written here, and none of it is what was typed.
+fn file_kind_predicate(kind: &FileKind) -> String {
+    let mimes = kind
+        .mimes
+        .iter()
+        .map(|mime| format!("'{mime}'"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let names = kind
+        .extensions
+        .iter()
+        .map(|extension| format!(" OR lower(r.file_name) LIKE '%.{extension}'"))
+        .collect::<String>();
+    format!(
+        "EXISTS(SELECT 1 FROM resources r WHERE r.note_id = n.id AND (lower(r.mime) IN ({mimes}){names}))"
+    )
+}
+
 fn contains_predicate(value: &str) -> String {
-    match value {
+    let value = value.to_lowercase();
+    if let Some(kind) = FILE_KINDS
+        .iter()
+        .find(|kind| kind.names.contains(&value.as_str()))
+    {
+        return file_kind_predicate(kind);
+    }
+    match value.as_str() {
         "images" | "image" => "EXISTS(SELECT 1 FROM resources r WHERE r.note_id = n.id AND r.mime LIKE 'image/%')",
         "audio" => "EXISTS(SELECT 1 FROM resources r WHERE r.note_id = n.id AND r.mime LIKE 'audio/%')",
         "video" => "EXISTS(SELECT 1 FROM resources r WHERE r.note_id = n.id AND r.mime LIKE 'video/%')",
@@ -1170,6 +1269,10 @@ fn contains_predicate(value: &str) -> String {
         "code" | "codeblocks" => "n.content_html LIKE '%<pre%' OR n.content_html LIKE '%--en-codeblock:true%'",
         "tables" | "table" => "n.content_html LIKE '%<table%'",
         "links" | "link" => "n.content_html LIKE '%<a %'",
+        // A link to another note of this library, and a link to the web.
+        "notelinks" | "notelink" => "n.content_html LIKE '%href=\"bever://note/%' OR n.content_html LIKE '%href=''bever://note/%'",
+        "weblinks" | "weblink" => "n.content_html LIKE '%href=\"http%' OR n.content_html LIKE '%href=''http%'",
+        "encrypted" | "encryption" => "n.content_html LIKE '%<en-crypt%'",
         _ => "0 = 1",
     }
     .to_owned()
@@ -1664,6 +1767,94 @@ mod tests {
         assert_eq!(search(&library, "todo:*").total, 2);
         assert_eq!(search(&library, "-todo:*").total, 1);
         assert_eq!(search(&library, "contains:checklist").total, 2);
+    }
+
+    #[test]
+    fn contains_tells_kinds_of_files_and_of_links() {
+        let (_directory, library) = library();
+        let attach = |title: &str, file: &str, mime: Option<&str>| {
+            let id = add_note(&library, title, "<p>With a file</p>", &[]);
+            library
+                .add_resource(&id, &mut &b"bytes"[..], file, mime)
+                .unwrap();
+        };
+        // By what the file says it is, and by the end of its name when it
+        // says only that it is a file.
+        attach(
+            "Sheet by kind",
+            "figures",
+            Some("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"),
+        );
+        attach(
+            "Sheet by name",
+            "Budget.XLSX",
+            Some("application/octet-stream"),
+        );
+        attach("Slides", "talk.pptx", Some("application/octet-stream"));
+        attach("Letter", "letter.docx", Some("application/octet-stream"));
+        attach("Readme", "README.md", Some("application/octet-stream"));
+        attach("Log", "log.txt", Some("text/plain"));
+        attach("Packed", "all.zip", Some("application/zip"));
+        attach("Paper", "paper.pdf", Some("application/pdf"));
+        let found = |query: &str| {
+            let page = search(&library, query);
+            let mut found = titles(&page)
+                .into_iter()
+                .map(str::to_owned)
+                .collect::<Vec<_>>();
+            found.sort();
+            found
+        };
+        assert_eq!(found("contains:excel"), ["Sheet by kind", "Sheet by name"]);
+        assert_eq!(found("contains:xlsx"), found("contains:excel"));
+        assert_eq!(found("contains:Spreadsheet"), found("contains:excel"));
+        assert_eq!(found("contains:powerpoint"), ["Slides"]);
+        assert_eq!(found("contains:word"), ["Letter"]);
+        assert_eq!(found("contains:markdown"), ["Readme"]);
+        assert_eq!(found("contains:text"), ["Log"]);
+        assert_eq!(found("contains:archive"), ["Packed"]);
+        assert_eq!(found("contains:pdf"), ["Paper"]);
+        assert_eq!(search(&library, "contains:files").total, 8);
+        assert_eq!(search(&library, "-contains:excel").total, 6);
+        // A name that only has the letters in it is not that kind of file.
+        attach(
+            "Not a sheet",
+            "xlsx-notes.bin",
+            Some("application/octet-stream"),
+        );
+        assert_eq!(found("contains:excel").len(), 2);
+
+        // A link to a note, a link to the web, and neither.
+        let target = add_note(&library, "Target", "<p>Plain</p>", &[]);
+        add_note(
+            &library,
+            "To a note",
+            &format!(r#"<p><a href="bever://note/{target}">there</a></p>"#),
+            &[],
+        );
+        add_note(
+            &library,
+            "To the web",
+            r#"<p><a href="https://example.com/">out</a></p>"#,
+            &[],
+        );
+        add_note(
+            &library,
+            "Says an address",
+            "<p>bever://note/abc and https://example.com/ as text</p>",
+            &[],
+        );
+        assert_eq!(found("contains:notelinks"), ["To a note"]);
+        assert_eq!(found("contains:weblinks"), ["To the web"]);
+        assert_eq!(found("contains:links"), ["To a note", "To the web"]);
+        // The same from the filter, where it is chosen from a list.
+        let listed = library
+            .list_notes(&NoteFilter {
+                contains: Some("notelinks".into()),
+                ..NoteFilter::default()
+            })
+            .unwrap();
+        assert_eq!(titles(&listed), ["To a note"]);
     }
 
     #[test]

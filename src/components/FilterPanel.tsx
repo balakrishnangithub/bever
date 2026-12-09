@@ -2,6 +2,7 @@ import { Search, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 
 import { api } from '../lib/api';
+import { CONTAINS_KINDS } from '../lib/containsKinds';
 import { tagChoices, type TagChoice } from '../lib/tagChoices';
 import { useBackCloses } from '../lib/useBackCloses';
 import { onKeyboardAway } from '../lib/windowHeight';
@@ -22,7 +23,10 @@ const SEARCH_WORDS: [string, string][] = [
   ['notebook:Personal stack:Work', 'In a notebook; in a stack.'],
   ['created:2026-01-01..2026-12-31', 'Made between two days.'],
   ['updated:week created:day-1', 'Changed since this week began; made since yesterday.'],
-  ['contains:checklist', 'Also images, audio, video, pdf, files, code, tables, links.'],
+  [
+    'contains:checklist',
+    'Also table, code, links, notelinks, weblinks, encrypted; and attached: files, images, audio, video, pdf, word, excel, powerpoint, markdown, text, archive.',
+  ],
   ['todo:false', 'With a box that is not ticked yet.'],
 ];
 
@@ -214,15 +218,15 @@ export function FilterPanel({ onClose }: { onClose: () => void }) {
             onChange={(event) => void setFilter({ contains: event.target.value || null })}
           >
             <option value="">Anything</option>
-            <option value="images">Images</option>
-            <option value="audio">Audio</option>
-            <option value="video">Video</option>
-            <option value="pdf">PDF</option>
-            <option value="files">Attachments</option>
-            <option value="checklist">Checklists</option>
-            <option value="table">Tables</option>
-            <option value="code">Code blocks</option>
-            <option value="links">Links</option>
+            {CONTAINS_KINDS.map(({ heading, kinds }) => (
+              <optgroup key={heading} label={heading}>
+                {kinds.map(({ value, label }) => (
+                  <option key={value} value={value}>
+                    {label}
+                  </option>
+                ))}
+              </optgroup>
+            ))}
           </select>
         </label>
         <div className="filter-dates">
