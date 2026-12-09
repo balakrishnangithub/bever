@@ -537,11 +537,13 @@ kbd {
 .note-card.checked {
   border-color: var(--accent);
 }
+/* The box to tick is in the middle of the note's height, where a note of
+   few lines has its text too; the whole strip beside the note ticks it. */
 .note-select {
   display: grid;
   place-items: center;
   width: 28px;
-  height: 38px;
+  height: 100%;
   cursor: pointer;
 }
 .note-select input,
@@ -616,6 +618,12 @@ kbd {
   gap: 8px;
   color: var(--faint);
   font-size: 11px;
+}
+/* The date is whole, on one line; a long name of a notebook beside it is
+   what is cut short, and no longer presses the date into two lines. */
+.note-card-meta time {
+  flex: none;
+  white-space: nowrap;
 }
 .note-card-meta span {
   overflow: hidden;
@@ -5725,6 +5733,9 @@ span.stack-toggle {
 }
 @media (pointer: coarse) {
   .notes-tools select,
+  .notes-tools > button,
+  .organizer-tools select,
+  .bulk-toolbar > label,
   .note-identity select {
     min-height: 32px;
   }
@@ -5751,8 +5762,20 @@ span.stack-toggle {
     text-overflow: ellipsis;
     white-space: nowrap;
   }
-  /* A phone has no keys to press together. */
-  .new-note-button span {
+  /* One row that is moved sideways, in a wide window as in a narrow one: a
+     tablet on its side has its keyboard over half of the window, and three
+     rows of buttons left one line of the note to be seen above it. */
+  .editor-toolbar {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+  }
+  .toolbar-group {
+    flex: 0 0 auto;
+  }
+  /* A phone has no keys to press together, and neither has a tablet. */
+  .new-note-button span,
+  .search-wrap kbd,
+  .empty-workspace kbd {
     display: none;
   }
 }
@@ -5768,4 +5791,70 @@ span.stack-toggle {
   content: '';
   position: absolute;
   inset: -5px;
+}
+
+/* A tablet on its side has the wide layout under a finger. What is pressed
+   there is as tall as a finger needs; the narrow layout has rules of its own
+   for that, with the whole window for one list. */
+@media (pointer: coarse) and (min-width: 761px) {
+  .sidebar .tree-row,
+  .primary-nav button,
+  .sidebar-footer button {
+    min-height: 38px;
+  }
+  .row-more {
+    right: 0;
+    width: 36px;
+    height: 36px;
+  }
+  .notebook-row .tree-row {
+    padding-right: 38px;
+  }
+  .section-actions button,
+  .section-add {
+    width: 30px;
+    height: 34px;
+  }
+  .section-fold {
+    width: 24px;
+    height: 34px;
+  }
+  .section-open {
+    min-height: 34px;
+  }
+  .history-buttons .icon-button {
+    width: 36px;
+    height: 36px;
+  }
+  .toolbar-button {
+    width: 36px;
+    height: 36px;
+  }
+  .toolbar-group select {
+    min-height: 36px;
+  }
+  .context-menu button {
+    min-height: 40px;
+  }
+}
+
+/* Under a finger there is no pointer to rest on a name and be shown the rest
+   of it. A name that is longer than its row therefore goes on in the next
+   line there, in every list that has names in it: the notebooks, stacks,
+   tags and shortcuts beside the notes, their own screens, the tags of the
+   filter, the heading of the list, and what a menu offers. */
+@media (hover: none) {
+  .tree-row span,
+  .notes-header h1,
+  .organizer-header h1,
+  .organizer-name,
+  .filter-tags-list .checkbox-label > span,
+  .context-menu button span,
+  .import-notebooks label > span,
+  .link-results strong {
+    overflow: visible;
+    overflow-wrap: anywhere;
+    text-overflow: clip;
+    white-space: normal;
+  }
 }

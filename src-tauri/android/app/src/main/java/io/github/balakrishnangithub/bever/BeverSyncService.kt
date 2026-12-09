@@ -19,6 +19,9 @@ class BeverSyncService : Service() {
   companion object {
     const val ACTION_START = "io.github.balakrishnangithub.bever.sync.START"
     const val EXTRA_MESSAGE = "message"
+    // The name it was given when pCloud was the only storage. It stays, so
+    // that what someone chose for these notifications in Android's settings
+    // stays theirs; what Android shows is the name given below.
     private const val CHANNEL_ID = "pcloud-sync"
     private const val NOTIFICATION_ID = 4102
     private var instance: BeverSyncService? = null
@@ -86,8 +89,10 @@ class BeverSyncService : Service() {
     super.onCreate()
     val manager = getSystemService(NotificationManager::class.java)
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+      // Made again with each start: this is how the name shown is changed
+      // for those who have the channel already.
       manager.createNotificationChannel(
-        NotificationChannel(CHANNEL_ID, "pCloud sync", NotificationManager.IMPORTANCE_LOW),
+        NotificationChannel(CHANNEL_ID, "Sync", NotificationManager.IMPORTANCE_LOW),
       )
     }
   }

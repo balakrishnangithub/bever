@@ -46,6 +46,8 @@ Bever was looked at against four checklists that are not its own, on 2026-12-08,
 
 **On a phone (2026-12-09, for 1.8.1).** The same was measured in Bever itself on a phone. Every control of the list, the filters, the navigation and a note has a name there. Several were smaller than 24 by 24 and are **fixed** in 1.8.1: the arrow back from a note, the lists to choose an order and a notebook from, three things in the filter panel, the places to type a search and a tag in, and the box of a checklist that came from an export. With TalkBack switched on, what it says of five controls was read from its own display of speech, and each is said by its name and kind.
 
+**On a tablet (2026-12-09, for 1.8.3).** The same was measured on a tablet of 11 inches, upright (753 wide, the narrow layout) and on its side (1204 by 681, the wide layout under a finger), on the list, the filter, the drawer, a note, the screens of notebooks and tags, and the notes ticked together. Every control has a name. On its side several were smaller than 24 by 24 or little above it, being those of a window with a mouse, and are **fixed** in 1.8.3: "Filters", the order of the screens of notebooks and tags, "select all", and, raised to 32 to 40, the rows of the sidebar with their three dots and the buttons of its headings, the buttons over a note and the choices of a menu. With the system's font at 1.3 nothing is wider than the window in either layout.
+
 **Open.** TalkBack was not driven by its gestures, and NVDA not at all: whether everything is reached in a sensible order with a screen reader was not tried. Windows' high-contrast colours were not looked at. What a note itself says in pale colours is the note's.
 
 ## Architecture

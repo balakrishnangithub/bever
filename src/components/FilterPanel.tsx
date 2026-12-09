@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../lib/api';
 import { tagChoices, type TagChoice } from '../lib/tagChoices';
 import { useBackCloses } from '../lib/useBackCloses';
+import { onKeyboardAway } from '../lib/windowHeight';
 import { useLibraryStore } from '../store/useLibraryStore';
 import type { TagMatch } from '../types';
 
@@ -46,6 +47,7 @@ export function FilterPanel({ onClose }: { onClose: () => void }) {
   const body = useRef<HTMLDivElement>(null);
   useBackCloses(true, onClose);
   const tagsGroup = useRef<HTMLDivElement>(null);
+  const find = useRef<HTMLInputElement>(null);
   // Escape closes the panel, from in it and from the button that opened it.
   // A dialog or a menu over the screen takes Escape for itself, and so does
   // the place to type a tag in while something is typed there.
@@ -62,6 +64,17 @@ export function FilterPanel({ onClose }: { onClose: () => void }) {
     document.addEventListener('keydown', onKeyDown);
     return () => document.removeEventListener('keydown', onKeyDown);
   }, []);
+
+  // A press on a tag leaves the keyboard in the place to type in (see the
+  // group of tags below). Once the keyboard was put away, that place lets
+  // go of it, or the next press would bring the keyboard up again unasked.
+  useEffect(
+    () =>
+      onKeyboardAway(() => {
+        if (document.activeElement === find.current) find.current?.blur();
+      }),
+    [],
+  );
 
   // The tags of the notes listed are those of the whole listing, which only
   // the library knows; they are asked for again with each listing that
@@ -121,15 +134,14 @@ export function FilterPanel({ onClose }: { onClose: () => void }) {
     value ? new Date(`${value}T${end ? '23:59:59.999' : '00:00:00.000'}`).getTime() : null;
   const toggleTag = (tagId: string, selected: boolean) => {
     const tagIds = selected ? [...filter.tagIds, tagId] : filter.tagIds.filter((id) => id !== tagId);
-    // What was typed found the tag; the next one is another.
-    if (selected) setTyped('');
+    // What was typed stays: it may have found several tags to choose.
     void setFilter({ tagIds });
   };
   /** Brings the tags to the top of the panel, where what is typed shows its answers. */
   const showTags = () => {
     if (body.current && tagsGroup.current) body.current.scrollTop = tagsGroup.current.offsetTop;
   };
-  const row = ({ tag, count }: TagChoice, checked: boolean) => (
+  const row = ({ tag, count, chosen: checked }: TagChoice) => (
     <label className={`checkbox-label ${count === 0 && !checked ? 'elsewhere' : ''}`} key={tag.id}>
       <input
         type="checkbox"
@@ -137,7 +149,7 @@ export function FilterPanel({ onClose }: { onClose: () => void }) {
         checked={checked}
         onChange={(event) => toggleTag(tag.id, event.target.checked)}
       />
-      <span>{tag.name}</span>
+      <span title={tag.name}>{tag.name}</span>
       <small
         title={
           unknown
@@ -257,7 +269,20 @@ export function FilterPanel({ onClose }: { onClose: () => void }) {
           />
           Include trash
         </label>
-        <div className="filter-tags" role="group" aria-label="Tags" ref={tagsGroup}>
+        <div
+          className="filter-tags"
+          role="group"
+          aria-label="Tags"
+          ref={tagsGroup}
+          // A press on a tag, or on anything else here, leaves the place to
+          // type in as it is: on a touch screen its keyboard stays open
+          // for the next tag that was typed for.
+          onMouseDown={(event) => {
+            if (document.activeElement === find.current && event.target !== find.current) {
+              event.preventDefault();
+            }
+          }}
+        >
           <div className="filter-tags-head">
             <div className="filter-tags-title">
               <p>Tags</p>
@@ -285,6 +310,7 @@ export function FilterPanel({ onClose }: { onClose: () => void }) {
               <div className="filter-tags-find">
                 <Search aria-hidden="true" />
                 <input
+                  ref={find}
                   type="search"
                   aria-label="Find a tag"
                   placeholder={all ? 'Find a tag…' : `Find a tag of ${these}…`}
@@ -321,8 +347,8 @@ export function FilterPanel({ onClose }: { onClose: () => void }) {
             <p className="filter-tags-note">No tags yet. Add tags to a note to filter by them.</p>
           ) : (
             <div className="filter-tags-list" aria-busy={onNotes === null && !unknown}>
-              {choices.chosen.map((choice) => row(choice, true))}
-              {choices.offered.map((choice) => row(choice, false))}
+              {choices.chosen.map(row)}
+              {choices.offered.map(row)}
               {note && <p className="filter-tags-note">{note}</p>}
               {!unknown && (
                 <button className="text-button" onClick={() => setShowAll((value) => !value)}>

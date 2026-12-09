@@ -148,7 +148,11 @@ export function Sidebar({ open: visible, onClose, onSettings, onOrganize }: Prop
       onContextMenu={(event) => openMenu(event, `Actions for ${notebook.name}`, notebookMenu(notebook))}
     >
       {noToggle}
-      <button className="tree-row" onClick={() => void navigate({ notebookId: notebook.id })}>
+      <button
+        className="tree-row"
+        title={notebook.name}
+        onClick={() => void navigate({ notebookId: notebook.id })}
+      >
         <Folder size={14} />
         <span>{notebook.name}</span>
         <small className="row-count">{(counts.notebooks[notebook.id] ?? 0).toLocaleString()}</small>
@@ -441,6 +445,7 @@ export function Sidebar({ open: visible, onClose, onSettings, onOrganize }: Prop
                       </button>
                       <button
                         className="tree-row stack-name"
+                        title={stack.name}
                         onClick={() => void navigate({ stackId: stack.id })}
                       >
                         <Layers3 size={14} />

@@ -222,9 +222,13 @@ try {
   // notes has is said to be elsewhere, and is there when all are asked for.
   await page.getByLabel('Find a tag').fill('SECOND');
   await expect(tagRows).toHaveCount(2);
+  // The chosen tag has it in its name and stays listed, ticked; the other
+  // that has it is on none of the notes listed.
   await page.getByLabel('Find a tag').fill('test');
+  await expect(tagRows).toHaveCount(1);
+  await expect(page.getByLabel('bulk-test', { exact: true })).toBeChecked();
   await expect(page.locator('.filter-tags-note')).toContainText(
-    'No tag of these notes has “test” in its name. 1 other tag does.',
+    '1 more tag with “test” in its name is on none of these notes.',
   );
   await page.getByRole('button', { name: /^Show all \d+ tags$/ }).click();
   await expect(page.getByLabel('testing', { exact: true })).toBeVisible();
@@ -232,7 +236,15 @@ try {
   await page.getByRole('button', { name: 'Show only the tags of these notes' }).click();
   await page.getByLabel('Find a tag').fill('second');
   await page.getByLabel('second-tag', { exact: true }).check();
-  // Choosing the tag that was looked for ends the looking.
+  // What was typed stays, and so does the keyboard in the place to type
+  // in: another tag it found can be chosen next. The tag chosen stays
+  // where it was found.
+  await expect(page.getByLabel('Find a tag')).toHaveValue('second');
+  await expect(page.getByLabel('Find a tag')).toBeFocused();
+  await expect(tagRows).toHaveCount(2);
+  await expect(tagRows.last()).toContainText('second-tag');
+  await expect(page.getByLabel('second-tag', { exact: true })).toBeChecked();
+  await page.getByLabel('Clear the tag search').click();
   await expect(page.getByLabel('Find a tag')).toHaveValue('');
   await expect(page.locator('.note-card')).toHaveCount(2);
   await expect(page.getByRole('button', { name: /Filters/ })).toContainText('2');
@@ -3297,7 +3309,13 @@ try {
     await tagged.screenshot({ path: 'test-results/bever-phone-tag-find.png' });
     await tagged.getByLabel('zebra crossing', { exact: true }).tap();
     await expect(tagged.locator('.notes-header h1 span')).toHaveText('1');
-    await expect(find).toHaveValue('');
+    // What was typed stays for another tag it found, and the keyboard
+    // stays in the place to type in.
+    await expect(find).toHaveValue('z');
+    await expect(find).toBeFocused();
+    await expect(rows).toHaveCount(1);
+    await expect(tagged.getByLabel('zebra crossing', { exact: true })).toBeChecked();
+    await tagged.getByLabel('Clear the tag search').tap();
     // What is left to choose is what that one note also has.
     await expect(rows).toHaveCount(4);
     await expect(rows.first()).toContainText('zebra crossing');
@@ -3313,16 +3331,22 @@ try {
     await find.fill('topic 01');
     await rows.nth(1).locator('input').tap();
     await expect(tagged.locator('.notes-header h1 span')).toHaveText('3');
-    // The tag just chosen is the first of the list and is to be seen: the
-    // panel does not move down by a row and leave it under the heading.
-    await expect(rows.first()).toContainText('Topic 0100');
-    await expect(rows.first().locator('input')).toBeChecked();
+    // The tag just chosen stays where it was found, under the one chosen
+    // before, and what was typed stays for the next. Both are to be seen:
+    // the panel does not move down and leave them under the heading.
+    await expect(rows.first()).toContainText('zebra crossing');
+    await expect(rows.nth(1)).toContainText('Topic 0100');
+    await expect(rows.nth(1).locator('input')).toBeChecked();
+    await expect(find).toHaveValue('topic 01');
     const headBottom = await tagged
       .locator('.filter-tags-head')
       .evaluate((element) => element.getBoundingClientRect().bottom);
     expect((await rows.first().boundingBox()).y).toBeGreaterThanOrEqual(headBottom - 1);
     await expect(tagged.locator('.notes-header h1')).toContainText(' or ');
     await tagged.screenshot({ path: 'test-results/bever-phone-tag-any.png' });
+    await tagged.getByLabel('Clear the tag search').tap();
+    // With nothing typed the chosen tags come first, by name.
+    await expect(rows.first()).toContainText('Topic 0100');
     await tagged.getByRole('radio', { name: 'All of them', exact: true }).tap();
     await tagged.getByRole('button', { name: /^Show all \d+ tags$/ }).tap();
     await expect(tagged.getByLabel('Zulu time', { exact: true })).toBeAttached();
@@ -3935,6 +3959,121 @@ try {
     await way.getByLabel('Back to notes').tap();
     await expect(shellOf).not.toHaveClass(/mobile-has-note/);
     await expect.poll(behind).toBe(0);
+    await context.close();
+  }
+
+  // A tablet: on its side it has the wide layout under a finger, upright
+  // the narrow one, and it is turned while things are open.
+  {
+    const context = await browser.newContext({
+      viewport: { width: 1205, height: 681 },
+      deviceScaleFactor: 2,
+      hasTouch: true,
+      isMobile: true,
+    });
+    const tablet = await context.newPage();
+    tablet.on('pageerror', (error) => errors.push(error.message));
+    tablet.on('console', (message) => {
+      if (message.type() === 'error') errors.push(message.text());
+    });
+    await tablet.goto('http://127.0.0.1:7100/?demoAnnotated', { waitUntil: 'domcontentloaded' });
+    await tablet.locator('.loading-screen').waitFor({ state: 'detached', timeout: 90000 });
+    const box = async (locator) => await locator.boundingBox();
+    const open = () => tablet.evaluate(() => window.history.state?.depth ?? 0);
+
+    // On its side the sidebar is beside the list, and what is pressed there
+    // is as tall as a finger needs.
+    await expect(tablet.locator('.sidebar')).toBeInViewport();
+    expect((await box(tablet.getByRole('button', { name: /Filters/ }))).height).toBeGreaterThanOrEqual(32);
+    expect((await box(tablet.locator('.sidebar .tree-row').first())).height).toBeGreaterThanOrEqual(38);
+    expect((await box(tablet.locator('.sidebar .row-more').first())).height).toBeGreaterThanOrEqual(36);
+    for (const fold of await tablet.locator('.sidebar .section-fold').all()) {
+      const size = await box(fold);
+      expect(
+        Math.min(size.width, size.height),
+        'a heading of the sidebar folds for a finger',
+      ).toBeGreaterThanOrEqual(24);
+    }
+    // It has no keys to press together, and is shown none.
+    await expect(tablet.locator('.search-wrap kbd')).toBeHidden();
+    await expect(tablet.locator('.new-note-button span')).toBeHidden();
+    // The box to tick a note is in the middle of the note's height.
+    const card = tablet.locator('.note-card').first();
+    const whole = await box(card);
+    const tick = await box(card.locator('.note-select input'));
+    expect(Math.abs(tick.y + tick.height / 2 - (whole.y + whole.height / 2))).toBeLessThan(2);
+
+    // A note beside the list: its buttons are one row that is moved
+    // sideways, which leaves the text its room above a keyboard.
+    await card.locator('.note-open').tap();
+    await expect(tablet.locator('.editor-toolbar')).toBeVisible();
+    expect((await box(tablet.locator('.editor-toolbar'))).height).toBeLessThan(60);
+    expect((await box(tablet.locator('.toolbar-button').first())).height).toBeGreaterThanOrEqual(36);
+    expect(await tablet.locator('.editor-toolbar').evaluate((bar) => bar.scrollWidth > bar.clientWidth)).toBe(
+      true,
+    );
+    await tablet.screenshot({ path: 'test-results/bever-tablet-wide.png' });
+
+    // Turned upright it has the narrow layout, with the note in front.
+    await tablet.setViewportSize({ width: 753, height: 1132 });
+    await expect(tablet.locator('.app-shell')).toHaveClass(/mobile-has-note/);
+    await tablet.getByLabel('Back to notes').tap();
+    await expect(tablet.locator('.app-shell')).not.toHaveClass(/mobile-has-note/);
+    await tablet.getByLabel('Open navigation').tap();
+    await expect(tablet.locator('.sidebar')).toHaveClass(/is-open/);
+    expect(await open()).toBeGreaterThan(0);
+    // On its side again the drawer is the sidebar: nothing is open, and no
+    // step back is owed for it.
+    await tablet.setViewportSize({ width: 1205, height: 681 });
+    await expect(tablet.locator('.sidebar')).not.toHaveClass(/is-open/);
+    await expect.poll(open).toBe(0);
+    // Upright once more, the drawer does not lie over the list.
+    await tablet.setViewportSize({ width: 753, height: 1132 });
+    await expect(tablet.locator('.sidebar')).not.toHaveClass(/is-open/);
+    await tablet.screenshot({ path: 'test-results/bever-tablet-upright.png' });
+
+    // A name longer than its row goes on in the next line, in the drawer
+    // and as the heading of its list: under a finger there is no pointer
+    // to rest on a name that was cut and be shown the rest.
+    const long = 'Create a Large Language Model from Scratch with Python';
+    await tablet.setViewportSize({ width: 360, height: 740 });
+    await tablet.getByLabel('Open navigation').tap();
+    await tablet.getByLabel('New notebook').tap();
+    await tablet.locator('.modal input').fill(long);
+    await tablet.locator('.modal input').press('Enter');
+    await expect(tablet.locator('.modal')).toHaveCount(0);
+    if (!(await tablet.locator('.sidebar').evaluate((element) => element.classList.contains('is-open')))) {
+      await tablet.getByLabel('Open navigation').tap();
+    }
+    const shown = (locator) =>
+      locator.evaluate((element) => {
+        const range = document.createRange();
+        range.selectNodeContents(element);
+        const text = range.getBoundingClientRect();
+        const row = element.getBoundingClientRect();
+        return {
+          inside: text.right <= row.right + 1 && text.bottom <= row.bottom + 1,
+          // How many times the height of its letters the name takes.
+          tall: text.height / parseFloat(getComputedStyle(element).fontSize),
+          wide: element.scrollWidth - element.clientWidth,
+        };
+      });
+    const named = tablet.locator('.sidebar .notebook-row .tree-row', { hasText: long });
+    const inDrawer = await shown(named.locator('span').first());
+    expect(inDrawer.inside && inDrawer.wide <= 1, 'the name is whole in the drawer').toBe(true);
+    expect(inDrawer.tall, 'it takes more than one line there').toBeGreaterThan(2);
+    // Its three dots are still beside it, in the row.
+    await expect(
+      tablet.locator('.sidebar .notebook-row', { hasText: long }).locator('.row-more'),
+    ).toBeInViewport();
+    await tablet.screenshot({ path: 'test-results/bever-phone-long-name.png' });
+    await named.tap();
+    await expect(tablet.locator('.notes-header h1')).toContainText(long);
+    const asHeading = await shown(tablet.locator('.notes-header h1'));
+    expect(asHeading.inside && asHeading.wide <= 1, 'the name is whole as the heading of its list').toBe(
+      true,
+    );
+    await tablet.screenshot({ path: 'test-results/bever-phone-long-heading.png' });
     await context.close();
   }
 

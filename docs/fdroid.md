@@ -46,9 +46,9 @@ RepoType: git
 Repo: https://github.com/balakrishnangithub/bever.git
 
 Builds:
-  - versionName: 1.8.2
-    versionCode: 1008002
-    commit: v1.8.2
+  - versionName: 1.8.3
+    versionCode: 1008003
+    commit: v1.8.3
     sudo:
       - apt-get update
       - apt-get install -y nodejs npm build-essential
@@ -68,6 +68,6 @@ Builds:
 
 AutoUpdateMode: Version
 UpdateCheckMode: Tags
-CurrentVersion: 1.8.2
-CurrentVersionCode: 1008002
+CurrentVersion: 1.8.3
+CurrentVersionCode: 1008003
 ```

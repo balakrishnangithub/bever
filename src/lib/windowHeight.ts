@@ -15,6 +15,22 @@ export function onWindowShortened(shortened: () => void): () => void {
 }
 
 /**
+ * Calls `away` when the on-screen keyboard is put away while a field still
+ * has the focus, as Android's Back does: the window gains height at the
+ * width it had, under a finger. Returns what stops the watching.
+ */
+export function onKeyboardAway(away: () => void): () => void {
+  let { innerWidth: width, innerHeight: height } = window;
+  const resized = () => {
+    const taller = window.innerHeight > height && window.innerWidth === width;
+    ({ innerWidth: width, innerHeight: height } = window);
+    if (taller && window.matchMedia('(pointer: coarse)').matches) away();
+  };
+  window.addEventListener('resize', resized);
+  return () => window.removeEventListener('resize', resized);
+}
+
+/**
  * Brings the field being typed into back into view, if it is a plain one.
  * A note's text looks after its own caret.
  */

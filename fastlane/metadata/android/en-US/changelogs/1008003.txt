@@ -1,0 +1,1 @@
+In the filter, several tags that were typed for can be ticked one after the other: what was typed and the keyboard stay. The box to tick a note is in the middle of its height. On a tablet on its side, the buttons of a note are one row, what is pressed is larger, and a keyboard that is plugged in works from the start. A finished synchronization counts only the notes that arrived.

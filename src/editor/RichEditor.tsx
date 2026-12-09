@@ -399,10 +399,16 @@ export function RichEditor({
     setDrawing(null);
   };
 
+  // When the finding ends the keyboard goes back to the note's text. Not
+  // under a finger: there it would bring the keyboard of the screen up
+  // again, unasked, right after Back had put it away.
+  const backToText = () => {
+    if (!window.matchMedia?.('(pointer: coarse)').matches) editor?.commands.focus();
+  };
   // Going back closes what is open over the note, before the note.
   useBackCloses(findOpen, () => {
     setFindOpen(false);
-    editor?.commands.focus();
+    backToText();
   });
   useBackCloses(Boolean(clickedLink) && editable, closeLinkBubble);
   useBackCloses(linkDialog, () => setLinkDialog(false));
@@ -410,7 +416,7 @@ export function RichEditor({
 
   const closeFind = () => {
     setFindOpen(false);
-    editor.commands.focus();
+    backToText();
   };
   const moveFind = (direction: number) => {
     const current = noteFindState(editor);

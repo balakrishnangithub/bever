@@ -1,6 +1,7 @@
 package io.github.balakrishnangithub.bever
 
 import android.os.Bundle
+import android.webkit.WebView
 import androidx.activity.enableEdgeToEdge
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
@@ -23,5 +24,14 @@ class MainActivity : TauriActivity() {
       view.setPadding(bars.left, bars.top, bars.right, maxOf(bars.bottom, keyboard.bottom))
       insets
     }
+  }
+
+  // Keys of a keyboard that is plugged in go to the page from the start.
+  // Left to itself the web view at times had them only once it was touched:
+  // Ctrl+N pressed first thing after Bever was opened did nothing.
+  override fun onWebViewCreate(webView: WebView) {
+    super.onWebViewCreate(webView)
+    webView.isFocusableInTouchMode = true
+    webView.post { webView.requestFocus() }
   }
 }

@@ -32,6 +32,22 @@ describe('the tags to narrow a listing by', () => {
     expect(names(choices.offered)).toEqual(['zebra', 'jazz']);
   });
 
+  it('leaves a chosen tag in its place among what was typed for', () => {
+    const choices = tagChoices(tags, ['id-jazz', 'id-budget'], onNotes, 'z', false);
+    // Chosen and found: where it was. Chosen and not found: first, as ever.
+    expect(names(choices.chosen)).toEqual(['budget']);
+    expect(names(choices.offered)).toEqual(['zebra', 'jazz']);
+    expect(choices.offered.map((choice) => choice.chosen)).toEqual([false, true]);
+    // A chosen tag that none of the listed notes has is still shown.
+    const none = tagChoices(tags, ['id-New Zealand'], onNotes, 'z', false);
+    expect(names(none.offered)).toEqual(['zebra', 'New Zealand', 'jazz']);
+    expect(none.elsewhere).toBe(0);
+    // With nothing typed the chosen ones come first again.
+    const idle = tagChoices(tags, ['id-jazz'], onNotes, '', false);
+    expect(names(idle.chosen)).toEqual(['jazz']);
+    expect(names(idle.offered)).not.toContain('jazz');
+  });
+
   it('puts names that begin with what was typed before those that only have it', () => {
     const choices = tagChoices(tags, [], { ...onNotes, 'id-New Zealand': 1 }, 'Z', false);
     // Begins with it; a later word begins with it; has it somewhere.

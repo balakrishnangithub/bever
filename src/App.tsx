@@ -72,7 +72,10 @@ export function App() {
       backStack.places(state.placeAt, back, front);
     };
     tell();
-    return useLibraryStore.subscribe((state, before) => {
+    // A tablet that is turned goes from one layout to the other.
+    const layout = window.matchMedia('(max-width: 760px)');
+    layout.addEventListener('change', tell);
+    const unsubscribe = useLibraryStore.subscribe((state, before) => {
       if (
         state.placeAt !== before.placeAt ||
         state.screen !== before.screen ||
@@ -81,7 +84,25 @@ export function App() {
       )
         tell();
     });
+    return () => {
+      layout.removeEventListener('change', tell);
+      unsubscribe();
+    };
   }, []);
+
+  // In a wide window the drawer is beside the list, and is not something
+  // that is open: a drawer left open when a tablet was turned on its side
+  // would cost a Back that does nothing, and lie over the note when the
+  // tablet is turned upright again.
+  useEffect(() => {
+    if (!sidebarOpen) return;
+    const layout = window.matchMedia('(max-width: 760px)');
+    const widened = () => {
+      if (!layout.matches) closeLayer('sidebar');
+    };
+    layout.addEventListener('change', widened);
+    return () => layout.removeEventListener('change', widened);
+  }, [sidebarOpen, closeLayer]);
 
   // A note that is put out of sight stops playing. Its editor stays where
   // it is, under a screen or beside the list in the phone layout, and a

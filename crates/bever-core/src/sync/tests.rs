@@ -1878,6 +1878,9 @@ fn a_library_in_two_storages_is_whole_in_each() {
     let (from_one, from_other) = sync_both(&second, &one, &other);
     assert_eq!((from_one.pulled, from_one.blobs_downloaded), (2, 1));
     assert_eq!((from_other.blobs_downloaded, from_other.conflicts), (0, 0));
+    // What the second holds was only compared, and is not counted as
+    // having arrived.
+    assert_eq!(from_other.pulled, 0);
     assert_eq!(second.titles(), ["Memo", "Plan"]);
     assert_eq!(essence(&second.note(&plan)), essence(&first.note(&plan)));
     settle(&[&first, &second], &one, &other);
@@ -2066,7 +2069,8 @@ fn a_storage_that_is_removed_is_forgotten_and_nothing_else_is() {
     // joined, and the note that was deleted here since is in it still.
     choose(&first.library, &other, SECOND, "/Bever", Choice::Existing).unwrap();
     let report = sync_at(&first, SECOND, &other);
-    assert_eq!((report.pulled, report.conflicts), (2, 0));
+    // One arrives; the other was here as it is there.
+    assert_eq!((report.pulled, report.conflicts), (1, 0));
     assert_eq!(first.titles(), ["Gone", "Kept"]);
     assert_eq!(first.note(&kept).content_html, "<p>Body</p>");
     // With its last storage a library keeps what it has to tell: the

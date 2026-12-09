@@ -189,7 +189,7 @@ export function NoteList({ onOpenSidebar }: { onOpenSidebar: () => void }) {
         </button>
         <div>
           <p className="eyebrow">Library</p>
-          <h1>
+          <h1 title={title ?? undefined}>
             {filter.tagIds.length > 0 && !filter.trashOnly && !filter.notebookId && !filter.stackId && (
               <Tag className="title-icon" aria-label="Tag" />
             )}
@@ -459,7 +459,7 @@ export function NoteList({ onOpenSidebar }: { onOpenSidebar: () => void }) {
                         />
                       )}
                       <div className="note-card-top">
-                        <h2>{note.title || 'Untitled'}</h2>
+                        <h2 title={note.title || undefined}>{note.title || 'Untitled'}</h2>
                         {note.pinned && (
                           <span className="pinned-mark" title="Pinned to its notebook">
                             <Pin aria-label="Pinned to its notebook" />

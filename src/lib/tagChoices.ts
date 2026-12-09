@@ -5,12 +5,20 @@ import { byName } from './nameOrder';
 export interface TagChoice {
   tag: Tag;
   count: number;
+  /** Whether the listing is narrowed by it already. */
+  chosen: boolean;
 }
 
 export interface TagChoices {
-  /** The tags the listing is narrowed by already. They are always shown. */
+  /**
+   * The tags the listing is narrowed by already, shown first: all of them
+   * while nothing is typed, and then those that what is typed does not find.
+   */
   chosen: TagChoice[];
-  /** The tags that can be added to them. */
+  /**
+   * The tags that can be added to them and, while something is typed, the
+   * chosen ones it finds, each in its place among the others.
+   */
   offered: TagChoice[];
   /**
    * How many tags answer what was typed and are on none of the listed
@@ -46,7 +54,9 @@ function standing(name: string, typed: string): number | null {
  * it, which is how many notes are left when it is chosen. Every chosen tag
  * has to be on a note, so a tag none of them has would leave nothing.
  * `all` offers those too. What is typed narrows the offer to the names that
- * have it, those that begin with it first.
+ * have it, those that begin with it first. A tag chosen among them stays
+ * where it is, so that several can be chosen one after the other without
+ * the list moving under the hand.
  *
  * Where a note need have only one of the chosen tags, `onNotes` is given
  * for the listing without its tags: a tag then adds its notes, and one that
@@ -65,16 +75,17 @@ export function tagChoices(
   let elsewhere = 0;
   for (const tag of tags) {
     const count = onNotes[tag.id] ?? 0;
-    if (chosenIds.includes(tag.id)) {
-      chosen.push({ tag, count });
+    const picked = chosenIds.includes(tag.id);
+    const answers = standing(plain(tag.name), wanted);
+    if (picked && (!wanted || answers === null)) {
+      chosen.push({ tag, count, chosen: true });
       continue;
     }
-    const answers = standing(plain(tag.name), wanted);
     if (answers === null) continue;
-    if (count > 0 || all) offered.push({ tag, count, standing: answers });
+    if (picked || count > 0 || all) offered.push({ tag, count, chosen: picked, standing: answers });
     else if (wanted) elsewhere += 1;
   }
   chosen.sort((a, b) => byName(a.tag.name, b.tag.name));
   offered.sort((a, b) => a.standing - b.standing || byName(a.tag.name, b.tag.name));
-  return { chosen, offered: offered.map(({ tag, count }) => ({ tag, count })), elsewhere };
+  return { chosen, offered: offered.map(({ tag, count, chosen }) => ({ tag, count, chosen })), elsewhere };
 }

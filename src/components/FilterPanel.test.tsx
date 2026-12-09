@@ -153,6 +153,72 @@ describe('filtering by tags', () => {
     expect(closed).toHaveBeenCalledTimes(2);
   });
 
+  it('keeps what was typed, and the place to type in, while tags are chosen', async () => {
+    await draw();
+    const find = host.querySelector<HTMLInputElement>('input[type="search"]')!;
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(find, 'a');
+      find.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    const rows = () =>
+      [...host.querySelectorAll<HTMLInputElement>('.filter-tags-list input[type="checkbox"]')].map(
+        (input) => `${input.getAttribute('aria-label')}${input.checked ? ' ✓' : ''}`,
+      );
+    expect(rows()).toEqual(['garden', 'plan']);
+    await press(box('garden'));
+    await press(box('plan'));
+    expect(filter().tagIds).toEqual(['garden', 'plan']);
+    expect(find.value).toBe('a');
+    // Each stays where it was chosen.
+    expect(rows()).toEqual(['garden ✓', 'plan ✓']);
+    await press(box('garden'));
+    expect(rows()).toEqual(['garden', 'plan ✓']);
+
+    // A press on a tag does not take the keyboard from the place to type
+    // in; with the keyboard elsewhere it is a press like any other.
+    const down = () => {
+      const event = new MouseEvent('mousedown', { bubbles: true, cancelable: true });
+      act(() => {
+        box('plan').dispatchEvent(event);
+      });
+      return event.defaultPrevented;
+    };
+    expect(down()).toBe(false);
+    act(() => find.focus());
+    expect(down()).toBe(true);
+    expect(document.activeElement).toBe(find);
+  });
+
+  it('lets go of the place to type in once the keyboard was put away', async () => {
+    // The page of the tests has no such question to ask; it is given one.
+    let coarse = true;
+    vi.stubGlobal('matchMedia', (query: string) => ({ matches: coarse && query === '(pointer: coarse)' }));
+    const resizeTo = (width: number, height: number) =>
+      act(() => {
+        Object.assign(window, { innerWidth: width, innerHeight: height });
+        window.dispatchEvent(new Event('resize'));
+      });
+    resizeTo(400, 800);
+    await draw();
+    const find = host.querySelector<HTMLInputElement>('input[type="search"]')!;
+    act(() => find.focus());
+    // The keyboard comes: the window is shorter, and the field keeps it.
+    resizeTo(400, 500);
+    expect(document.activeElement).toBe(find);
+    // The window turned is not the keyboard going.
+    resizeTo(500, 700);
+    expect(document.activeElement).toBe(find);
+    // The keyboard goes: taller at the width it had.
+    resizeTo(500, 900);
+    expect(document.activeElement).not.toBe(find);
+    // Under a mouse a window made taller takes nothing from the field.
+    coarse = false;
+    act(() => find.focus());
+    resizeTo(500, 1000);
+    expect(document.activeElement).toBe(find);
+    vi.unstubAllGlobals();
+  });
+
   it('offers no choice where there is no tag to choose', async () => {
     useLibraryStore.setState({ overview: { ...emptyOverview } });
     await draw();

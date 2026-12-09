@@ -391,7 +391,11 @@ impl<'a> Session<'a> {
                 if outcome.conflict {
                     report.conflicts += 1;
                 }
-                report.pulled += 1;
+                // A note this library has already, from another storage,
+                // was only compared: nothing arrived.
+                if !outcome.as_here {
+                    report.pulled += 1;
+                }
                 let (mark, local_revision) = if outcome.needs_push {
                     (NEEDS_PUSH.to_owned(), NOT_AS_HERE)
                 } else {
@@ -959,6 +963,9 @@ fn changed_here(
 struct Applied {
     conflict: bool,
     needs_push: bool,
+    /// The note was here already as the remote has it, and stays where it
+    /// is filed.
+    as_here: bool,
 }
 
 /// Replaces the local copy of a note with the remote one, in one transaction.
@@ -1093,6 +1100,7 @@ fn apply_remote_note(
     Ok(Applied {
         conflict,
         needs_push,
+        as_here: as_here && !refiled,
     })
 }
 
