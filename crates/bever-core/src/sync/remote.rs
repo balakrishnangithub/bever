@@ -50,6 +50,9 @@ pub struct TransferMetrics {
     pub retries: u64,
     /// Times the store said it was being asked too much.
     pub throttled: u64,
+    /// Files the store said it holds as they were sent, by what their
+    /// content adds up to.
+    pub verified: u64,
 }
 
 /// Paths use `/` and are absolute within the remote account.
@@ -131,6 +134,11 @@ pub(crate) mod memory {
         /// Files that may still be stored before storing fails; negative =
         /// no limit.
         uploads_allowed: AtomicI64,
+        /// Content the storage holds damaged, by its digest, with what it
+        /// holds in its place whenever that content is sent.
+        held_damaged: Mutex<BTreeMap<String, Vec<u8>>>,
+        /// Part of a path: what is sent there is not what is then held.
+        damages: Mutex<Option<String>>,
     }
 
     impl MemoryRemote {
@@ -172,6 +180,30 @@ pub(crate) mod memory {
         /// Removes a file, as somebody with the account may.
         pub(crate) fn remove(&self, path: &str) {
             self.files.lock().unwrap().remove(path);
+        }
+
+        /// Puts other content where a file is, as a storage does that does
+        /// not hold a file as it was sent.
+        pub(crate) fn put(&self, path: &str, bytes: &[u8]) {
+            self.files
+                .lock()
+                .unwrap()
+                .insert(path.to_owned(), bytes.to_vec());
+        }
+
+        /// From now on the storage holds `instead` wherever `content` is
+        /// sent: it knows content it already has, and has it damaged.
+        pub(crate) fn hold_damaged(&self, content: &[u8], instead: &[u8]) {
+            self.held_damaged
+                .lock()
+                .unwrap()
+                .insert(format!("{:x}", Sha256::digest(content)), instead.to_vec());
+        }
+
+        /// From now on a file sent to a path with `part` in it is held with
+        /// its last byte changed.
+        pub(crate) fn damage_what_is_sent_to(&self, part: &str) {
+            *self.damages.lock().unwrap() = Some(part.to_owned());
         }
 
         /// Removes a folder and all that is in it.
@@ -233,6 +265,21 @@ pub(crate) mod memory {
                 self.folders.lock().unwrap().contains(folder),
                 "upload into a folder that was never created: {folder}"
             );
+            let mut bytes = match self
+                .held_damaged
+                .lock()
+                .unwrap()
+                .get(&format!("{:x}", Sha256::digest(&bytes)))
+            {
+                Some(instead) => instead.clone(),
+                None => bytes,
+            };
+            let damages = self.damages.lock().unwrap();
+            if damages.as_ref().is_some_and(|part| path.contains(part)) {
+                if let Some(last) = bytes.last_mut() {
+                    *last ^= 0xff;
+                }
+            }
             self.files.lock().unwrap().insert(path.to_owned(), bytes);
             self.uploads.lock().unwrap().push(path.to_owned());
             Ok(())

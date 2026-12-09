@@ -90,7 +90,7 @@ impl Device {
         let started = Instant::now();
         let report = sync_with_remote(&self.library, &client, &options, |_| {})?;
         println!(
-            "  {label}: {:.1?}: {} up, {} down, {} attachments up, {} attachments down, {} requests, {:.1} MiB up, {:.1} MiB down, {} warnings",
+            "  {label}: {:.1?}: {} up, {} down, {} attachments up, {} attachments down, {} requests, {:.1} MiB up, {:.1} MiB down, {} warnings; {} files sent were confirmed by their content",
             started.elapsed(),
             report.pushed,
             report.pulled,
@@ -100,6 +100,7 @@ impl Device {
             report.bytes_uploaded as f64 / 1_048_576.0,
             report.bytes_downloaded as f64 / 1_048_576.0,
             report.warnings.len(),
+            client.metrics().verified,
         );
         Ok(report)
     }

@@ -1,0 +1,1 @@
+An attachment that a storage gives out damaged no longer stops a synchronization: its note is left for later, the others arrive, and the attachment is asked for again and sent by a device that has it, in a second form if the storage does not give the first back. What is sent to pCloud and Google Drive is compared with what they say they hold.

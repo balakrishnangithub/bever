@@ -1,5 +1,6 @@
 //! End-to-end synchronization between libraries through an in-memory remote.
 use serde_json::json;
+use sha2::{Digest as _, Sha256};
 
 use super::{
     destination::FIRST,
@@ -2076,4 +2077,224 @@ fn a_storage_that_is_removed_is_forgotten_and_nothing_else_is() {
     first.library.remove_sync_destination(FIRST).unwrap();
     assert!(first.library.sync_destinations().unwrap().is_empty());
     assert_eq!(deletions_waiting(&first), 1);
+}
+
+/// Where a storage has what is asked for again.
+fn wanted_path(remote: &MemoryRemote) -> String {
+    remote
+        .paths()
+        .into_iter()
+        .find(|path| path.ends_with("/wanted.json"))
+        .expect("nothing is asked for")
+}
+
+#[test]
+fn an_attachment_the_storage_holds_damaged_holds_back_its_note_and_is_sent_again() {
+    let remote = MemoryRemote::new();
+    let (first, second) = (Device::new(), Device::new());
+    let with = first.add("With a file", "Body", &[]);
+    let attachment = first
+        .library
+        .add_resource(&with, &mut &b"the true bytes"[..], "true.bin", None)
+        .unwrap();
+    first.add("Plain", "Body", &[]);
+    first.sync(&remote);
+    assert!(
+        !remote
+            .paths()
+            .iter()
+            .any(|path| path.ends_with("/wanted.json")),
+        "nothing is asked for where nothing is damaged"
+    );
+    // The storage holds something else under the attachment's name.
+    let held = remote
+        .paths()
+        .into_iter()
+        .find(|path| path.ends_with(&attachment.sha256))
+        .unwrap();
+    remote.put(&held, b"other bytes!!!");
+
+    // The device that receives leaves that note, takes the other, and asks.
+    let report = second.sync(&remote);
+    assert_eq!(second.titles(), ["Plain"]);
+    assert_eq!(report.pulled, 1);
+    assert_eq!(report.warnings.len(), 1, "{:?}", report.warnings);
+    assert!(
+        report.warnings[0].contains("With a file") && report.warnings[0].contains("damaged"),
+        "{:?}",
+        report.warnings
+    );
+    let asked = String::from_utf8(remote.file(&wanted_path(&remote)).unwrap()).unwrap();
+    assert!(asked.contains(&attachment.sha256), "{asked}");
+    // Asked for, the damaged file is not fetched run after run.
+    remote.take_downloads();
+    let again = second.sync(&remote);
+    assert_eq!(again.warnings.len(), 1);
+    assert!(
+        !remote
+            .take_downloads()
+            .iter()
+            .any(|path| path.ends_with(&attachment.sha256)),
+        "an attachment that is asked for was fetched again"
+    );
+
+    // The device that has it sends it again, and strikes it from the list.
+    let sent = first.sync(&remote);
+    assert_eq!((sent.blobs_uploaded, sent.pushed), (1, 0));
+    assert_eq!(remote.file(&held).unwrap(), b"the true bytes");
+    let asked = String::from_utf8(remote.file(&wanted_path(&remote)).unwrap()).unwrap();
+    assert!(!asked.contains(&attachment.sha256), "{asked}");
+    // And the note arrives, with what belongs to it.
+    let report = second.sync(&remote);
+    assert!(report.warnings.is_empty(), "{:?}", report.warnings);
+    assert_eq!(second.titles(), ["Plain", "With a file"]);
+    assert_eq!(
+        second.library.read_blob(&attachment.sha256).unwrap(),
+        b"the true bytes"
+    );
+
+    // With nothing asked for any more the file costs no request: each
+    // device knows the empty one by its version, from the listing.
+    first.sync(&remote);
+    second.sync(&remote);
+    for device in [&first, &second] {
+        let before = remote.requests();
+        device.sync(&remote);
+        assert_eq!(remote.requests() - before, 2);
+    }
+}
+
+#[test]
+fn an_attachment_that_arrives_whole_the_second_time_is_taken() {
+    // The storage holds it whole; what is asked for is a list that names it
+    // all the same, left by a device that could not receive it. The device
+    // that has it sends it again and the list is emptied; nothing is lost.
+    let remote = MemoryRemote::new();
+    let (first, second) = (Device::new(), Device::new());
+    let with = first.add("With a file", "Body", &[]);
+    let attachment = first
+        .library
+        .add_resource(&with, &mut &b"the true bytes"[..], "true.bin", None)
+        .unwrap();
+    first.sync(&remote);
+    let root = remote
+        .paths()
+        .into_iter()
+        .find(|path| path.ends_with(&attachment.sha256))
+        .unwrap()
+        .rsplit_once("/blobs/")
+        .unwrap()
+        .0
+        .to_owned();
+    remote.put(
+        &format!("{root}/wanted.json"),
+        format!(r#"{{"blobs":["{}","not a name"]}}"#, attachment.sha256).as_bytes(),
+    );
+    // A device without the attachment leaves the note until it is sent again.
+    let report = second.sync(&remote);
+    assert_eq!(report.warnings.len(), 1);
+    assert!(second.titles().is_empty());
+    let report = first.sync(&remote);
+    assert_eq!(report.blobs_uploaded, 1);
+    let report = second.sync(&remote);
+    assert!(report.warnings.is_empty());
+    assert_eq!(second.titles(), ["With a file"]);
+}
+
+/// A note with one attachment in a first device's library, synchronized,
+/// and a storage that from then on holds that attachment damaged whatever
+/// is sent: it knows the content and keeps its own copy of it.
+fn held_damaged_whatever_is_sent(remote: &MemoryRemote, first: &Device) -> (String, String) {
+    let with = first.add("With a file", "Body", &[]);
+    let attachment = first
+        .library
+        .add_resource(&with, &mut &b"the true bytes"[..], "true.bin", None)
+        .unwrap();
+    first.sync(remote);
+    let held = remote
+        .paths()
+        .into_iter()
+        .find(|path| path.ends_with(&attachment.sha256))
+        .unwrap();
+    remote.put(&held, b"other bytes!!!");
+    remote.hold_damaged(b"the true bytes", b"other bytes!!!");
+    (attachment.sha256, held)
+}
+
+#[test]
+fn an_attachment_the_storage_does_not_give_back_is_kept_there_in_a_second_form() {
+    let remote = MemoryRemote::new();
+    let (first, second, third) = (Device::new(), Device::new(), Device::new());
+    let (sha, held) = held_damaged_whatever_is_sent(&remote, &first);
+    let report = second.sync(&remote);
+    assert_eq!(report.warnings.len(), 1, "{:?}", report.warnings);
+    assert!(second.titles().is_empty());
+
+    // Sent again, the attachment is still not what the storage gives back;
+    // it goes there a second time, with bytes in front that make it
+    // content the storage has not seen, and that is what it gives back.
+    let sent = first.sync(&remote);
+    assert!(sent.warnings.is_empty(), "{:?}", sent.warnings);
+    assert_eq!(sent.blobs_uploaded, 1);
+    assert_eq!(remote.file(&held).unwrap(), b"other bytes!!!");
+    let salted = held.replace("/blobs/", "/salted/");
+    let kept = remote.file(&salted).expect("the second form");
+    assert_eq!(kept.len(), 16 + b"the true bytes".len());
+    assert_eq!(&kept[16..], b"the true bytes");
+    let asked = String::from_utf8(remote.file(&wanted_path(&remote)).unwrap()).unwrap();
+    assert!(!asked.contains(&sha), "{asked}");
+
+    // The device that asked takes it from there, and so does one that
+    // never met the damaged file: it does not fetch that one at all.
+    remote.take_downloads();
+    for device in [&second, &third] {
+        let report = device.sync(&remote);
+        assert!(report.warnings.is_empty(), "{:?}", report.warnings);
+        assert_eq!(report.blobs_downloaded, 1);
+        assert_eq!(device.titles(), ["With a file"]);
+        assert_eq!(device.library.read_blob(&sha).unwrap(), b"the true bytes");
+    }
+    assert!(
+        !remote.take_downloads().contains(&held),
+        "the damaged file was fetched although the second form is there"
+    );
+    // Nothing of the damaged file was kept on the device that met it.
+    assert!(!second
+        .library
+        .blob_path(&format!("{:x}", Sha256::digest(b"other bytes!!!")))
+        .unwrap()
+        .exists());
+
+    // A run with nothing to do asks no more than it did: the folder of
+    // the second forms is listed only when an attachment is to be fetched.
+    for device in [&first, &second, &third] {
+        device.sync(&remote);
+        let before = remote.requests();
+        device.sync(&remote);
+        assert_eq!(remote.requests() - before, 2);
+    }
+}
+
+#[test]
+fn an_attachment_the_storage_gives_back_in_neither_form_stays_asked_for() {
+    let remote = MemoryRemote::new();
+    let (first, second) = (Device::new(), Device::new());
+    let (sha, _) = held_damaged_whatever_is_sent(&remote, &first);
+    remote.damage_what_is_sent_to("/salted/");
+    second.sync(&remote);
+
+    let sent = first.sync(&remote);
+    assert_eq!(sent.warnings.len(), 1, "{:?}", sent.warnings);
+    assert!(
+        sent.warnings[0].contains("still does not give it back"),
+        "{:?}",
+        sent.warnings
+    );
+    assert_eq!(sent.blobs_uploaded, 0);
+    let asked = String::from_utf8(remote.file(&wanted_path(&remote)).unwrap()).unwrap();
+    assert!(asked.contains(&sha), "{asked}");
+    // The device that asked goes on waiting, and says so.
+    let report = second.sync(&remote);
+    assert_eq!(report.warnings.len(), 1, "{:?}", report.warnings);
+    assert!(second.titles().is_empty());
 }

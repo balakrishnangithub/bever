@@ -9,6 +9,14 @@
 //! changed there, because a listing gives every file's version; a run with
 //! nothing to do makes those two requests and no others.
 //!
+//! What a storage holds is not taken on trust. An attachment is known by
+//! what its content adds up to, so one that arrives damaged is known for
+//! it: its note is left for later, the others go on, and the attachment is
+//! asked for again of the devices that have it ([`wanted`]). What is sent
+//! is compared with what the storage says it then holds ([`sent`]), and an
+//! attachment that was sent again with what the storage gives back; one it
+//! does not give back is kept there in a second form ([`salted`]).
+//!
 //! A run can be stopped at any moment ([`Cancel`]), and it keeps a record of
 //! itself in the library ([`SyncRun`]), so that what happened to a run that
 //! nobody watched can be read afterwards.
@@ -22,10 +30,13 @@ mod history;
 mod metadata;
 mod notes;
 pub mod remote;
+mod salted;
+pub(crate) mod sent;
 #[cfg(test)]
 mod tests;
 mod transfer;
 pub(crate) mod transport;
+mod wanted;
 
 use std::{
     sync::{
@@ -136,6 +147,14 @@ impl Layout {
 
     pub(crate) fn blob(&self, sha256: &str) -> String {
         format!("{}/{BLOBS}/{sha256}", self.root)
+    }
+
+    pub(crate) fn salted(&self) -> String {
+        format!("{}/{}", self.root, salted::SALTED)
+    }
+
+    pub(crate) fn salted_blob(&self, sha256: &str) -> String {
+        format!("{}/{}/{sha256}", self.root, salted::SALTED)
     }
 }
 
@@ -271,9 +290,10 @@ fn run(
             Listing::default()
         }
     };
-    let folders = notes::Folders {
+    let mut folders = notes::Folders {
         items: root.has_folder(ITEMS),
         blobs: root.has_folder(BLOBS),
+        salted: root.has_folder(salted::SALTED),
     };
     if !folders.items {
         remote.ensure_folder(&layout.items())?;
@@ -285,10 +305,25 @@ fn run(
     progress.check()?;
     let remote_metadata = metadata::pull(library, remote, layout, root.file(METADATA), progress)?;
     progress.check()?;
+    // What other devices could not receive whole is sent again first, so
+    // that they find it the sooner; what this one cannot is asked for last.
+    let mut wanted = wanted::Wanted::read(library, remote, layout, root.file(wanted::WANTED))?;
+    wanted.serve(
+        library,
+        remote,
+        layout,
+        &mut folders.salted,
+        report,
+        progress,
+    )?;
+    progress.check()?;
     let mut session = notes::Session::open(library, remote, layout, folders, progress)?;
+    session.leave_for_later(wanted.asked().cloned());
     session.pull(report, progress)?;
     metadata::apply_tombstones(library)?;
     session.push(report, progress)?;
+    wanted.ask(session.damaged());
+    wanted.settle(library, remote, layout)?;
     progress.check()?;
     metadata::push(library, remote, layout, remote_metadata, progress)?;
     if unmarked {

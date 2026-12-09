@@ -220,9 +220,17 @@ const server = createServer(async (request, response) => {
           content: path.endsWith('/blobs') ? null : Buffer.from(file.content),
         };
         remote.files.set(target, entry);
-        return { name: file.name, size: entry.size, hash: entry.hash };
+        return {
+          told: { name: file.name, size: entry.size, hash: entry.hash, fileid: entry.hash },
+          // As pCloud: what the content it took adds up to.
+          sums: { sha256: createHash('sha256').update(file.content).digest('hex') },
+        };
       });
-      return await answer({ result: 0, metadata: stored });
+      return await answer({
+        result: 0,
+        metadata: stored.map((file) => file.told),
+        checksums: stored.map((file) => file.sums),
+      });
     }
     if (url.pathname === '/getfilelink') {
       if (!remote.files.get(path)?.content) return await answer({ result: 2009, error: 'File not found.' });
@@ -359,7 +367,7 @@ const drive = {
       content: content.length > 100_000 ? null : content,
       made: this.clock,
       changed: this.clock,
-      tag: `m${this.clock}`,
+      tag: createHash('md5').update(content).digest('hex'),
     };
     this.items.set(item.id, item);
     return item;
@@ -372,7 +380,7 @@ const drive = {
       size: content.length,
       content: content.length > 100_000 ? null : content,
       changed: this.clock,
-      tag: `m${this.clock}`,
+      tag: createHash('md5').update(content).digest('hex'),
     });
     return item;
   },

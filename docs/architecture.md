@@ -41,7 +41,7 @@ The browser adapter in `src/lib/browserApi.ts` exists only to exercise the inter
 - `pcloud.rs`: client for pCloud's HTTPS API with host allowlisting, retries, and streamed transfers.
 - `gdrive.rs`: client for Google Drive's API: the sign-in and its tokens, files and folders found by name and known by identifier, and streamed transfers.
 - `webdav.rs`: client for a folder at a WebDAV server: what its address may be, listing, and streamed transfers.
-- `sync/`: the engine and what stops it (`mod.rs`), notes (`notes.rs`), metadata (`metadata.rs`), the storage trait and its in-memory test implementation (`remote.rs`), bounded parallel transfers (`transfer.rs`), the record a run leaves of itself (`history.rs`), the folder a library is kept in and how it is told from another library (`folder.rs`), and the way to a storage service over HTTP (`transport.rs`).
+- `sync/`: the engine and what stops it (`mod.rs`), notes (`notes.rs`), metadata (`metadata.rs`), the storage trait and its in-memory test implementation (`remote.rs`), bounded parallel transfers (`transfer.rs`), the record a run leaves of itself (`history.rs`), the folder a library is kept in and how it is told from another library (`folder.rs`), the way to a storage service over HTTP (`transport.rs`), and what stands against a storage that does not give back what was sent: the comparison of what is sent with what the storage says it holds (`sent.rs`), the attachments a device asks for again (`wanted.rs`), and their second form (`salted.rs`).
 
 ## Shell modules
 

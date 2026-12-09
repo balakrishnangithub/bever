@@ -380,6 +380,10 @@ pub fn run_in_a_folder_of_its_own(client: &dyn Storage) -> Result<()> {
         metrics.bytes_uploaded as f64 / 1_048_576.0,
         metrics.bytes_downloaded as f64 / 1_048_576.0,
     );
+    println!(
+        "{} files that were sent, the service said it holds as they were sent",
+        metrics.verified
+    );
     outcome?;
     if failures.is_empty() {
         println!("PASS");

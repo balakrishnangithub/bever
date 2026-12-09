@@ -24,6 +24,7 @@ use super::{
     destination::{self, DELETED},
     metadata, note_file,
     remote::{RemoteFile, RemoteStore},
+    salted,
     transfer::{for_each_parallel, WORKERS},
     Layout, Progress,
 };
@@ -104,6 +105,9 @@ struct Record<'a> {
 pub(crate) struct Folders {
     pub(crate) items: bool,
     pub(crate) blobs: bool,
+    /// The folder of attachments in their second form; see [`salted`].
+    /// It is there only where a storage did not give an attachment back.
+    pub(crate) salted: bool,
 }
 
 /// Notes that travel in one request, and the files they travel as.
@@ -152,6 +156,11 @@ pub(crate) struct Session<'a> {
     /// Attachment files that could not be read in this run, each with the
     /// reason: they are not tried again for every note that has them.
     unreadable: HashMap<String, String>,
+    /// Attachments the storage is known not to hold whole: they are asked
+    /// for already, and not fetched until they were sent again.
+    asked: HashSet<String>,
+    /// Attachments this run found damaged in the storage.
+    damaged: HashSet<String>,
 }
 
 /// A note about to be uploaded, and the attachments that must reach the
@@ -206,7 +215,20 @@ impl<'a> Session<'a> {
             states: sync_states(library, &layout.destination)?,
             others,
             unreadable: HashMap::new(),
+            asked: HashSet::new(),
+            damaged: HashSet::new(),
         })
+    }
+
+    /// Names attachments that are asked for again in this storage: the
+    /// notes that have them are left for later without fetching them.
+    pub(crate) fn leave_for_later(&mut self, asked: impl IntoIterator<Item = String>) {
+        self.asked.extend(asked);
+    }
+
+    /// The attachments this run could not receive whole.
+    pub(crate) fn damaged(&mut self) -> HashSet<String> {
+        std::mem::take(&mut self.damaged)
     }
 
     /// Downloads and applies every remote note that changed since this
@@ -341,8 +363,30 @@ impl<'a> Session<'a> {
             // applied just below; cleanup must wait until both have happened.
             // (Taken only here: deleting a note above needs the gate itself.)
             let _blobs = self.library.blob_guard();
-            self.download_blobs(&to_apply, report, progress)?;
+            let (withheld, damaged) = self.download_blobs(&to_apply, report, progress)?;
+            self.damaged.extend(damaged);
             for ((note, version), placement) in to_apply.into_iter().zip(placements) {
+                let incomplete = note.resources.iter().any(|resource| {
+                    withheld.contains(&resource.sha256)
+                        || resource
+                            .alternate_sha256
+                            .as_ref()
+                            .is_some_and(|sha| withheld.contains(sha))
+                });
+                if incomplete {
+                    // A note is not taken without what belongs to it. It is
+                    // not recorded either, so the next run finds it still
+                    // to be received.
+                    let title = if note.title.is_empty() {
+                        "Untitled"
+                    } else {
+                        &note.title
+                    };
+                    report.warnings.push(format!(
+                        "“{title}” was left for later: the storage holds an attachment of it damaged. It is asked for again, and the note arrives once a device that has it has synchronized."
+                    ));
+                    continue;
+                }
                 let outcome = apply_remote_note(self.library, destination, &note, &placement)?;
                 if outcome.conflict {
                     report.conflicts += 1;
@@ -366,13 +410,18 @@ impl<'a> Session<'a> {
         Ok(())
     }
 
+    /// Fetches the attachments of `notes` that this library does not have.
+    /// Returns those it is left without, because the storage does not hold
+    /// them whole, and of these the ones this run found so (the others
+    /// were known, and not fetched).
     fn download_blobs(
         &self,
         notes: &[(Note, String)],
         report: &mut SyncReport,
         progress: &mut Progress<'_>,
-    ) -> Result<()> {
+    ) -> Result<(HashSet<String>, Vec<String>)> {
         let mut wanted = Vec::new();
+        let mut withheld = HashSet::new();
         let mut seen = HashSet::new();
         for (note, _) in notes {
             for resource in &note.resources {
@@ -383,33 +432,56 @@ impl<'a> Session<'a> {
                 ];
                 for (sha, size) in blobs.into_iter().flatten() {
                     if seen.insert(sha.clone()) && !self.library.blob_path(sha)?.exists() {
-                        wanted.push((sha.clone(), size, name.to_owned()));
+                        if self.asked.contains(sha) {
+                            withheld.insert(sha.clone());
+                        } else {
+                            wanted.push((sha.clone(), size, name.to_owned()));
+                        }
                     }
                 }
             }
         }
         let total = wanted.len() as u64;
         let (library, remote, layout) = (self.library, self.remote, self.layout);
+        // Attachments the storage did not give back in their first form
+        // are taken from the second.
+        let second = if self.folders.salted && !wanted.is_empty() {
+            salted::listed(remote, layout)?
+        } else {
+            HashSet::new()
+        };
         let mut finished = 0;
+        let mut damaged = Vec::new();
         for_each_parallel(
             wanted,
             WORKERS,
             &progress.cancel(),
             |(sha, size, _)| {
-                remote.download_to(&layout.blob(sha), *size, &mut |mut reader| {
-                    let stored = library.store_blob_reader(&mut reader)?;
-                    if stored.sha256 == *sha {
+                if second.contains(sha) && salted::fetch(library, remote, layout, sha, *size)? {
+                    return Ok(true);
+                }
+                // An attachment is what its name adds up to, or it is not
+                // the attachment. It is fetched a second time before that
+                // is believed of what the storage holds.
+                for _ in 0..2 {
+                    let mut whole = false;
+                    remote.download_to(&layout.blob(sha), *size, &mut |mut reader| {
+                        whole = library.store_blob_that_is(sha, &mut reader)?;
                         Ok(())
-                    } else {
-                        Err(BeverError::Remote(format!(
-                            "the attachment {sha} arrived damaged"
-                        )))
+                    })?;
+                    if whole {
+                        return Ok(true);
                     }
-                })
+                }
+                Ok(false)
             },
-            |(_, _, name), ()| {
+            |(sha, _, name), whole| {
                 finished += 1;
-                report.blobs_downloaded += 1;
+                if whole {
+                    report.blobs_downloaded += 1;
+                } else {
+                    damaged.push(sha);
+                }
                 progress.seen(report);
                 progress.emit(
                     "attachments",
@@ -419,7 +491,9 @@ impl<'a> Session<'a> {
                 );
                 Ok(())
             },
-        )
+        )?;
+        withheld.extend(damaged.iter().cloned());
+        Ok((withheld, damaged))
     }
 
     /// Uploads notes that changed here, then deletions.

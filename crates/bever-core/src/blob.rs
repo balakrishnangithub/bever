@@ -56,12 +56,39 @@ impl Library {
     /// Streams bytes into the store and returns their hashes. Nothing is kept
     /// when reading fails part-way.
     pub fn store_blob_reader(&self, reader: &mut impl Read) -> Result<StoredBlob> {
-        let staging = self.blob_dir.join(format!(".{}", Uuid::new_v4()));
+        let staging = self.scratch_path();
         let stored = self.write_staging(reader, &staging);
         if stored.is_err() {
             let _ = fs::remove_file(&staging);
         }
         self.publish_staging(&staging, stored?)
+    }
+
+    /// Streams bytes into the store when they are the attachment `sha256`,
+    /// and says whether they were. Bytes that are something else are not
+    /// kept: they belong to no note.
+    pub(crate) fn store_blob_that_is(&self, sha256: &str, reader: &mut impl Read) -> Result<bool> {
+        let staging = self.scratch_path();
+        match self.write_staging(reader, &staging) {
+            Ok(stored) if stored.sha256 == sha256 => {
+                self.publish_staging(&staging, stored).map(|_| true)
+            }
+            Ok(_) => {
+                let _ = fs::remove_file(&staging);
+                Ok(false)
+            }
+            Err(error) => {
+                let _ = fs::remove_file(&staging);
+                Err(error)
+            }
+        }
+    }
+
+    /// Where a file may be written that is gone again when the work on it
+    /// is done; [`Library::remove_stale_staging`] removes what a killed
+    /// process left.
+    pub(crate) fn scratch_path(&self) -> PathBuf {
+        self.blob_dir.join(format!(".{}", Uuid::new_v4()))
     }
 
     fn write_staging(&self, reader: &mut impl Read, staging: &Path) -> Result<StoredBlob> {

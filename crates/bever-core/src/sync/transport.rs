@@ -73,6 +73,7 @@ struct Metrics {
     bytes_downloaded: AtomicU64,
     retries: AtomicU64,
     throttled: AtomicU64,
+    verified: AtomicU64,
 }
 
 /// The way to one storage service.
@@ -166,7 +167,13 @@ impl Transport {
             bytes_downloaded: self.metrics.bytes_downloaded.load(Ordering::Relaxed),
             retries: self.metrics.retries.load(Ordering::Relaxed),
             throttled: self.metrics.throttled.load(Ordering::Relaxed),
+            verified: self.metrics.verified.load(Ordering::Relaxed),
         }
+    }
+
+    /// Counts a file the service said it holds as it was sent.
+    pub(crate) fn verified(&self) {
+        self.metrics.verified.fetch_add(1, Ordering::Relaxed);
     }
 
     /// Counts bytes the service has confirmed it holds.

@@ -15,6 +15,7 @@ use serde_json::Value;
 use crate::{
     error::{BeverError, Result},
     sync::{
+        sent::Sent,
         transport::{LocalFailure, Transport},
         Cancel, Listing, RemoteFile, RemoteStore, TransferMetrics,
     },
@@ -187,6 +188,7 @@ impl PCloudClient {
         folder: &str,
         size: u64,
         named: Option<&str>,
+        sent: &[Sent],
         parts: impl Fn(&LocalFailure) -> Result<Vec<multipart::Part>>,
     ) -> Result<Value> {
         let url = format!("{}/uploadfile", self.api_base);
@@ -209,10 +211,47 @@ impl PCloudClient {
                 .query(&query)
                 .multipart(form);
             let answer = self.transport.upload(request, size, &local)?;
-            self.checked(serde_json::from_slice(&answer)?)
+            let answer = self.checked(serde_json::from_slice(&answer)?)?;
+            self.held_as_sent(&answer, sent)?;
+            Ok(answer)
         })?;
         self.transport.uploaded(size);
         Ok(answer)
+    }
+
+    /// Compares what pCloud says it holds of the files of an upload with
+    /// what was sent. pCloud answers an upload with what each file's
+    /// content adds up to (`checksums`, beside `metadata` and in its
+    /// order): a SHA-256 from its European servers, an MD5 from the others.
+    /// A file that is not held as it was sent is taken away again, and the
+    /// upload is one to make again. An answer without the sums says
+    /// nothing, and is taken as before.
+    fn held_as_sent(&self, answer: &Value, sent: &[Sent]) -> Result<()> {
+        let list = |key: &str| answer.get(key).and_then(Value::as_array);
+        let (Some(sums), Some(stored)) = (list("checksums"), list("metadata")) else {
+            return Ok(());
+        };
+        for (file, sums) in stored.iter().zip(sums) {
+            let name = file.get("name").and_then(Value::as_str).unwrap_or_default();
+            let Some(sent) = sent.iter().find(|sent| sent.name == name) else {
+                continue;
+            };
+            let said = |kind: &str| sums.get(kind).and_then(Value::as_str);
+            match sent.is(said("sha256"), said("md5")) {
+                Some(true) => self.transport.verified(),
+                Some(false) => {
+                    if let Some(id) = file.get("fileid").and_then(Value::as_u64) {
+                        // Whether or not that succeeds, the file is sent again over it.
+                        let _ = self.api("deletefile", &[("fileid", &id.to_string())]);
+                    }
+                    return Err(BeverError::Network(format!(
+                        "pCloud does not hold {name} as it was sent; it is sent again"
+                    )));
+                }
+                None => {}
+            }
+        }
+        Ok(())
     }
 
     /// Turns pCloud's `result` code into success or a classified error.
@@ -299,7 +338,11 @@ impl RemoteStore for PCloudClient {
             return Ok(Vec::new());
         }
         let size = files.iter().map(|(_, bytes)| bytes.len() as u64).sum();
-        let answer = self.upload_parts(folder, size, None, |local| {
+        let sent: Vec<Sent> = files
+            .iter()
+            .map(|(name, bytes)| Sent::of(name, bytes))
+            .collect();
+        let answer = self.upload_parts(folder, size, None, &sent, |local| {
             files
                 .iter()
                 .map(|(name, bytes)| {
@@ -332,7 +375,8 @@ impl RemoteStore for PCloudClient {
             .filter(|(_, filename)| !filename.is_empty())
             .ok_or_else(|| BeverError::Invalid("invalid remote file path".into()))?;
         let directory = if directory.is_empty() { "/" } else { directory };
-        self.upload_parts(directory, size, Some(filename), |local| {
+        let sent = [Sent::of_file(filename, source)?];
+        self.upload_parts(directory, size, Some(filename), &sent, |local| {
             Ok(vec![self.part(
                 File::open(source)?,
                 size,
@@ -525,6 +569,50 @@ mod tests {
         let metrics = client.metrics();
         assert_eq!((metrics.bytes_uploaded, metrics.retries), (5, 0));
         assert!(metrics.bytes_downloaded >= 5);
+    }
+
+    #[test]
+    fn a_file_pcloud_does_not_hold_as_it_was_sent_is_taken_away_and_sent_again() {
+        let (uploads, removals) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
+        let (count, gone) = (Arc::clone(&uploads), Arc::clone(&removals));
+        let true_sum = Sent::of("note-1.json", b"hello").sha256;
+        let base = serve(move |asked, stream| {
+            if asked.path.starts_with("/uploadfile") {
+                let _ = body(asked, stream);
+                // The first time pCloud holds something else under the name.
+                let sum = if count.fetch_add(1, Ordering::SeqCst) == 0 {
+                    "00".repeat(32)
+                } else {
+                    true_sum.clone()
+                };
+                let answer = json!({
+                    "result": 0,
+                    "metadata": [{ "name": "note-1.json", "size": 5, "hash": 77, "fileid": 9 }],
+                    "checksums": [{ "sha1": "not looked at", "sha256": sum }],
+                });
+                respond(stream, 200, answer.to_string().as_bytes());
+            } else if asked.path.starts_with("/deletefile") {
+                assert!(asked.path.contains("fileid=9"), "{}", asked.path);
+                gone.fetch_add(1, Ordering::SeqCst);
+                respond(stream, 200, br#"{"result":0}"#);
+            } else {
+                respond(stream, 404, b"");
+            }
+        });
+        let client = impatient(&base);
+        let files = client
+            .upload_all("/Bever/items", &[("note-1.json".into(), b"hello".to_vec())])
+            .unwrap();
+        assert_eq!(files[0].name, "note-1.json");
+        assert_eq!(
+            (
+                uploads.load(Ordering::SeqCst),
+                removals.load(Ordering::SeqCst)
+            ),
+            (2, 1)
+        );
+        let metrics = client.metrics();
+        assert_eq!((metrics.retries, metrics.verified), (1, 1));
     }
 
     #[test]

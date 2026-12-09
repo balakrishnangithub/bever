@@ -10,6 +10,8 @@ A library can be kept in several storages at once; see [Several storages](#sever
 /Bever/                  the folder chosen for the library; this is its name unless another is given
   library.json           says that the folder holds a library, and which
   metadata.json          stacks, notebooks, tags, shortcuts, and their deletions
+  wanted.json            attachments a device could not receive whole, asked for again (only when there are any)
+  salted/<sha256>        an attachment the storage does not give back from blobs/, with 16 other bytes in front (only when there are any)
   items/
     note-<uuid>.json     one note, or the record of its deletion
   blobs/
@@ -20,7 +22,7 @@ A note envelope holds the note's ID, a revision that only grows, the update time
 
 A listing of a folder gives, for every file, something that stands for its content: pCloud a number, Google Drive a checksum, a WebDAV server the file's entity tag. The library keeps what it last saw for each envelope and for the metadata, so listing the two folders is enough to tell what changed: nothing is downloaded to find out.
 
-The layout is the same in every storage, whichever service it is. A folder written by one version of Bever is read by the others from 1.0.0 on, which ignore what they do not know (`library.json`).
+The layout is the same in every storage, whichever service it is. A folder written by one version of Bever is read by the others from 1.0.0 on, which ignore what they do not know (`library.json`, `wanted.json`, `salted`).
 
 ## Several storages
 
@@ -195,6 +197,21 @@ A judgement of this kind is the security software's own. Bever does not ask for 
 A failure is named for what it is: no connection (with the system's reason, such as a name that cannot be found), no answer in time, a connection that broke off, the storage asking for fewer requests, the storage failing inside, a sign-in it no longer accepts, a full account. Addresses are never part of the words. Where the library has several storages, the storage is named first.
 
 While a run goes, and when it ends, the application says how many requests had to be made again, and how many of those because the storage asked for fewer. A run that ends in spite of asking again says so with the last reason.
+
+### When a storage does not give back what was sent
+
+A request that ends well says that the storage took a file. It does not say that the storage will give that file back, and once it did not: one attachment of 7,799 sent to pCloud in a single run is given out by pCloud with a hundred thousand bytes of something else in it. Nothing told the device that had sent it, and a device that then received the library stopped at that attachment in every run.
+
+Four things now stand against it.
+
+- **What arrives is compared with its name**, as it always was: an attachment's name is what its content adds up to. One that is not that is fetched a second time. If it is still not the attachment, nothing is kept of it, and its note is left for later, with any other note that has it; everything else is received, and the run ends as complete and names the notes it left.
+- **The attachment is asked for again.** The device writes its name into `wanted.json` in the library's folder. A device that has the attachment (and can tell that its own copy is whole) sends it over what the storage holds. While an attachment is asked for, the device that asked does not fetch the damaged file again.
+- **What was sent again is fetched**, by the device that sent it, to see what the storage gives back. A storage may know content it already holds and keep one copy of it for every file that has it; pCloud does. When that copy is the damaged one, the attachment can be sent any number of times: the storage takes it, says rightly what it adds up to, and gives out the damaged copy. Such an attachment is kept a second time, as `salted/<sha256>`: sixteen bytes of chance, then the attachment. To the storage that is content it has never seen. It is fetched in its turn, and the attachment is struck from `wanted.json` only when one of the two came back whole; otherwise the run says that the storage gives it back in neither form, and it stays asked for.
+- **What is sent is compared with what the storage says it holds.** pCloud and Google Drive answer an upload with what the content they took adds up to. A file that is not held as it was sent is removed and sent again, in the same run. This finds what changed on the way to the storage, not what the storage does with a file afterwards. A WebDAV server gives nothing to compare.
+
+A device that is to receive an attachment takes it from `salted` when it is there, and from `blobs` otherwise. The file in `blobs` stays where it is: it is what versions before 1.8.2 look for. Those versions take no notice of `wanted.json` or of `salted`, and stop at a damaged attachment as they always did.
+
+Neither costs anything where nothing is damaged. `wanted.json` is not there, or it is empty and known for that by its version in the listing every run makes. `salted` is not there, or it is listed only in a run that has attachments to receive.
 
 ### When the device goes to sleep
 

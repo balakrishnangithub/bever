@@ -575,8 +575,11 @@ impl GoogleDriveClient {
     /// or as a new one, and returns it as Google now holds it.
     fn put(&self, folder: &str, name: &str, bytes: &[u8]) -> Result<RemoteFile> {
         let size = bytes.len() as u64;
+        let sent = Sent::of(name, bytes);
         if size > SMALL {
-            return self.put_stream(folder, name, size, |_| Ok(Body::from(bytes.to_vec())));
+            return self.put_stream(folder, name, size, &sent, |_| {
+                Ok(Body::from(bytes.to_vec()))
+            });
         }
         let path = format!("{folder}/{name}");
         let answer = match self.file_id(&path)? {
@@ -614,7 +617,7 @@ impl GoogleDriveClient {
                 })?
             }
         };
-        self.stored(&answer, &path, name, size)
+        self.stored(&answer, &path, name, size, &sent)
     }
 
     /// Stores a file that is announced first and then sent as a stream, so
@@ -624,6 +627,7 @@ impl GoogleDriveClient {
         folder: &str,
         name: &str,
         size: u64,
+        sent: &Sent,
         body: impl Fn(&LocalFailure) -> Result<Body>,
     ) -> Result<RemoteFile> {
         let path = format!("{folder}/{name}");
@@ -669,11 +673,21 @@ impl GoogleDriveClient {
                 .body(body(&local)?);
             self.sorted(self.transport.upload_exchange(request, size, &local)?)
         })?;
-        self.stored(&answer, &path, name, size)
+        self.stored(&answer, &path, name, size, sent)
     }
 
-    /// Reads Google's answer to an upload, and remembers the file.
-    fn stored(&self, answer: &Answer, path: &str, name: &str, size: u64) -> Result<RemoteFile> {
+    /// Reads Google's answer to an upload, and remembers the file. Google
+    /// says what the content it holds adds up to (an MD5); a file that is
+    /// not held as it was sent is taken away again, and the upload is one
+    /// to make again.
+    fn stored(
+        &self,
+        answer: &Answer,
+        path: &str,
+        name: &str,
+        size: u64,
+        sent: &Sent,
+    ) -> Result<RemoteFile> {
         if !matches!(answer.status, 200 | 201) {
             return Err(self.refused(answer, "store a file"));
         }
@@ -681,6 +695,19 @@ impl GoogleDriveClient {
         let id = said.get("id").and_then(Value::as_str).ok_or_else(|| {
             BeverError::Remote(format!("Google Drive did not confirm the upload of {name}"))
         })?;
+        match sent.is(None, said.get("md5Checksum").and_then(Value::as_str)) {
+            Some(true) => self.transport.verified(),
+            Some(false) => {
+                let url = format!("{}/drive/v3/files/{id}", self.place.api);
+                // Whether or not that succeeds, the file is sent again.
+                let _ = self.ask(|| self.transport.request(reqwest::Method::DELETE, &url));
+                lock(&self.files).remove(path);
+                return Err(BeverError::Network(format!(
+                    "Google Drive does not hold {name} as it was sent; it is sent again"
+                )));
+            }
+            None => {}
+        }
         lock(&self.files).insert(path.to_owned(), id.to_owned());
         self.transport.uploaded(size);
         Ok(RemoteFile {
@@ -701,6 +728,8 @@ impl GoogleDriveClient {
         })
     }
 }
+
+use crate::sync::sent::Sent;
 
 /// What is asked of Google about a file it has just stored.
 const STORED: &str = "id,name,size,md5Checksum";
@@ -924,7 +953,7 @@ impl RemoteStore for GoogleDriveClient {
     fn upload_all(&self, folder: &str, files: &[(String, Vec<u8>)]) -> Result<Vec<RemoteFile>> {
         files
             .iter()
-            .map(|(name, bytes)| self.put(folder, name, bytes))
+            .map(|(name, bytes)| self.transport.with_retry(|| self.put(folder, name, bytes)))
             .collect()
     }
 
@@ -934,15 +963,22 @@ impl RemoteStore for GoogleDriveClient {
         if size <= SMALL {
             let mut bytes = Vec::with_capacity(size as usize);
             File::open(source)?.read_to_end(&mut bytes)?;
-            return self.put(folder, name, &bytes).map(|_| ());
+            return self
+                .transport
+                .with_retry(|| self.put(folder, name, &bytes))
+                .map(|_| ());
         }
-        self.put_stream(folder, name, size, |local| {
-            Ok(Body::sized(
-                self.transport.outgoing(File::open(source)?, local),
-                size,
-            ))
-        })
-        .map(|_| ())
+        let sent = Sent::of_file(name, source)?;
+        self.transport
+            .with_retry(|| {
+                self.put_stream(folder, name, size, &sent, |local| {
+                    Ok(Body::sized(
+                        self.transport.outgoing(File::open(source)?, local),
+                        size,
+                    ))
+                })
+            })
+            .map(|_| ())
     }
 
     fn metrics(&self) -> TransferMetrics {
@@ -1015,8 +1051,9 @@ mod tests {
         }
     }
 
+    /// What Google says a file's content adds up to: its MD5.
     fn digest(bytes: &[u8]) -> String {
-        format!("{:x}", Sha256::digest(bytes))[..16].to_owned()
+        format!("{:x}", md5::compute(bytes))
     }
 
     fn described(item: &Item) -> Value {

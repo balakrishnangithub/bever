@@ -346,8 +346,8 @@ export function SettingsDialog({
                     {report.warnings.length > 0 && (
                       <details className="sync-warnings" open>
                         <summary>
-                          {report.warnings.length} {report.warnings.length === 1 ? 'note was' : 'notes were'}{' '}
-                          not uploaded
+                          {report.warnings.length}{' '}
+                          {report.warnings.length === 1 ? 'thing was' : 'things were'} left for a later run
                         </summary>
                         <ul>
                           {report.warnings.map((warning, index) => (
