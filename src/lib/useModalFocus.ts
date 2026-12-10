@@ -15,7 +15,7 @@ const STOPS = [
 const open: HTMLElement[] = [];
 
 /** The elements of a dialog that Tab stops at, in their order, those that are drawn. */
-export function tabStops(within: HTMLElement): HTMLElement[] {
+function tabStops(within: HTMLElement): HTMLElement[] {
   return [...within.querySelectorAll<HTMLElement>(STOPS)].filter(
     (element) => !element.closest('[hidden], [inert]') && getComputedStyle(element).visibility !== 'hidden',
   );

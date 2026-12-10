@@ -1,10 +1,10 @@
-import { ArrowLeft, FileText, Folder, Maximize, Minus, Plus, Search, X } from 'lucide-react';
+import { ArrowLeft, FileText, Folder, Maximize, Minus, Plus, Search, Type, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 
 import { api } from '../lib/api';
 import { arrangeGraph } from '../lib/arrangeGraph';
 import { graphCanvas, type GraphCanvas } from '../lib/graphCanvas';
-import { linksOf, notesNamed, shapeOf, type GraphView } from '../lib/linkGraph';
+import { linksOf, notesNamed, shapeOf, STEP_NAMES, type GraphView } from '../lib/linkGraph';
 import { useBackCloses } from '../lib/useBackCloses';
 import { useLibraryStore } from '../store/useLibraryStore';
 import type { LinkGraph } from '../types';
@@ -44,6 +44,16 @@ function startOf(graph: LinkGraph): Float32Array | null {
   return known ? start : null;
 }
 
+/** Whether notes are named in the picture is this device's to remember. */
+const NAMES_KEY = 'bever.graphNames';
+function namesKept(): boolean {
+  try {
+    return localStorage.getItem(NAMES_KEY) !== 'off';
+  } catch {
+    return true;
+  }
+}
+
 const plural = (count: number, noun: string) => `${count.toLocaleString()} ${noun}${count === 1 ? '' : 's'}`;
 const titleOf = (title: string) => title.trim() || 'Untitled';
 
@@ -70,6 +80,7 @@ export function LinkGraphScreen({ onClose }: { onClose: () => void }) {
   /** How far the arranging has come, while it goes on. */
   const [arranging, setArranging] = useState<number | null>(null);
   const [wanted, setWanted] = useState('');
+  const [names, setNames] = useState(namesKept);
   const canvas = useRef<HTMLCanvasElement>(null);
   const picture = useRef<GraphCanvas | null>(null);
 
@@ -159,6 +170,19 @@ export function LinkGraphScreen({ onClose }: { onClose: () => void }) {
   useEffect(() => {
     picture.current?.select(selected);
   }, [selected, graph]);
+  useEffect(() => {
+    picture.current?.setNames(names);
+  }, [names, graph]);
+  const toggleNames = () => {
+    setNames((shown) => {
+      try {
+        localStorage.setItem(NAMES_KEY, shown ? 'off' : 'on');
+      } catch {
+        // Not remembered, then.
+      }
+      return !shown;
+    });
+  };
 
   const choose = (note: number, bring = false) => {
     setSelected(note);
@@ -322,12 +346,24 @@ export function LinkGraphScreen({ onClose }: { onClose: () => void }) {
               role="img"
               aria-label={`Picture of ${plural(noteCount, 'note')} joined by ${plural(linkCount, 'link')}. Find a note by its title above; the notes it is joined to are listed when it is chosen.`}
             />
-            {arranging !== null && (
-              <p className="graph-status" role="status">
-                Arranging… {Math.round(arranging * 100)}%
-              </p>
-            )}
-            <div className="graph-zoom" role="group" aria-label="Picture size">
+            <div className="graph-key">
+              {/* What the colours say: a note joined to more notes is deeper in colour, and larger. */}
+              <ul aria-label="Colours by how many notes a note is joined to">
+                <li className="graph-key-title">Links</li>
+                {STEP_NAMES.map((name, step) => (
+                  <li key={name}>
+                    <i style={{ background: `var(--graph-${step + 1})` }} />
+                    {name}
+                  </li>
+                ))}
+              </ul>
+              {arranging !== null && (
+                <p className="graph-status" role="status">
+                  Arranging… {Math.round(arranging * 100)}%
+                </p>
+              )}
+            </div>
+            <div className="graph-zoom" role="group" aria-label="Picture">
               <button onClick={() => picture.current?.zoom(1.4)} aria-label="Larger" title="Larger">
                 <Plus />
               </button>
@@ -336,6 +372,15 @@ export function LinkGraphScreen({ onClose }: { onClose: () => void }) {
               </button>
               <button onClick={() => picture.current?.fit()} aria-label="Show all" title="Show all">
                 <Maximize />
+              </button>
+              <button
+                className={names ? 'active' : ''}
+                onClick={toggleNames}
+                aria-pressed={names}
+                aria-label="Names of the notes"
+                title={names ? 'Hide the names of the notes' : 'Show the names of the notes'}
+              >
+                <Type />
               </button>
             </div>
             {chosen && links && (

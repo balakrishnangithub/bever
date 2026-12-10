@@ -108,6 +108,79 @@ pub trait RemoteStore: Sync {
     fn metrics(&self) -> TransferMetrics;
 }
 
+/// What every adapter of a storage is tried by: two libraries that are
+/// synchronized through it. Written once, so that an adapter that is added
+/// is held to the same as the ones there are.
+#[cfg(test)]
+pub(crate) mod trial {
+    use serde_json::json;
+
+    use super::RemoteStore;
+    use crate::{
+        models::{SaveNote, SyncReport},
+        sync::{sync_with_remote, SyncOptions},
+        Library,
+    };
+
+    fn run(library: &Library, remote: &dyn RemoteStore) -> SyncReport {
+        sync_with_remote(library, remote, &SyncOptions::default(), |_| {}).unwrap()
+    }
+
+    /// The first library has five notes, titled by `titled`, one of them
+    /// with an attachment. It sends them through `remote`; `sent` is then
+    /// asked what the adapter has to say of that; the second library takes
+    /// them; and a run of either with nothing to do moves nothing and asks
+    /// the storage `idle_requests` times.
+    pub(crate) fn two_libraries_meet(
+        remote: &dyn RemoteStore,
+        titled: impl Fn(usize) -> String,
+        sent: impl FnOnce(),
+        idle_requests: u64,
+    ) {
+        let directory = tempfile::tempdir().unwrap();
+        let library = |name: &str| {
+            Library::open_at(
+                directory.path().join(format!("{name}.db")),
+                directory.path().join(format!("{name}-blobs")),
+            )
+            .unwrap()
+        };
+        let (first, second) = (library("first"), library("second"));
+        for index in 0..5 {
+            let note = first.create_note(None).unwrap();
+            first
+                .save_note(&SaveNote {
+                    id: note.id.clone(),
+                    notebook_id: note.notebook_id,
+                    title: titled(index),
+                    content_html: "<p>Body</p>".into(),
+                    attributes: json!({}),
+                    tags: Vec::new(),
+                    base_revision: None,
+                })
+                .unwrap();
+            if index == 0 {
+                first
+                    .add_resource(&note.id, &mut &b"attached"[..], "file.bin", None)
+                    .unwrap();
+            }
+        }
+        let pushed = run(&first, remote);
+        assert_eq!((pushed.pushed, pushed.blobs_uploaded), (5, 1));
+        sent();
+        let received = run(&second, remote);
+        assert_eq!((received.pulled, received.blobs_downloaded), (5, 1));
+        run(&first, remote);
+        run(&second, remote);
+        for library in [&first, &second] {
+            let before = remote.metrics().remote_requests;
+            let idle = run(library, remote);
+            assert_eq!((idle.pushed, idle.pulled), (0, 0));
+            assert_eq!(remote.metrics().remote_requests - before, idle_requests);
+        }
+    }
+}
+
 #[cfg(test)]
 pub(crate) mod memory {
     use std::{

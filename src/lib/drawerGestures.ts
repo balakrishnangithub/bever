@@ -1,9 +1,9 @@
 export const DRAWER_EDGE_WIDTH = 24;
-export const DRAWER_OPEN_DISTANCE = 60;
+const DRAWER_OPEN_DISTANCE = 60;
 /** A flick moves the drawer after this little travel… */
-export const DRAWER_FLICK_DISTANCE = 20;
+const DRAWER_FLICK_DISTANCE = 20;
 /** …when it is at least this fast, in pixels per millisecond. */
-export const DRAWER_FLICK_SPEED = 0.4;
+const DRAWER_FLICK_SPEED = 0.4;
 /** How much of a swipe's end its speed is taken from, in milliseconds. */
 const SPEED_WINDOW_MS = 120;
 

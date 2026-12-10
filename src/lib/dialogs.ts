@@ -24,6 +24,11 @@ export interface PromptOptions {
   confirmLabel?: string;
   /** Returns a message when the value is not acceptable. */
   validate?: (value: string) => string | null;
+  /**
+   * What is typed is a passphrase: it is not shown while it is typed, and
+   * is given as it was typed, with the spaces at its ends.
+   */
+  secret?: boolean;
 }
 
 export interface ConfirmOptions {

@@ -127,7 +127,7 @@ export class DraftController {
     const dirty = !sameDraft(draft, this.base);
     if (dirty) {
       this.set({ draft, dirty });
-      this.timer = setTimeout(() => void this.flush().catch(() => undefined), this.delayMs);
+      this.timer = setTimeout(() => void this.settle(), this.delayMs);
     } else {
       // Unless a save is under way, which may be storing what was just
       // taken back: it looks again when it is done.
@@ -227,6 +227,15 @@ export class DraftController {
     if (!this.begun || this.savedSince) return false;
     this.begun = false;
     return true;
+  }
+
+  /**
+   * Saves pending edits now, and does not fail when they cannot be saved:
+   * the state says "error" then, the edits stay, and the next change or
+   * the next asking tries again. For a save nobody waits for the outcome of.
+   */
+  async settle(): Promise<void> {
+    await this.flush().catch(() => undefined);
   }
 
   /** Saves pending edits now. Resolves once nothing typed so far is unsaved. */

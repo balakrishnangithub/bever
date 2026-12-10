@@ -349,7 +349,7 @@ fn bulk_move_and_additive_tagging_are_transactional_and_idempotent() {
         .iter()
         .any(|note| note.title == "Untitled (copy)"));
 
-    let ids = vec![first.id.clone(), second.id.clone()];
+    let ids = vec![first.id, second.id];
     assert_eq!(library.move_notes(&ids, &destination).unwrap(), 2);
     assert!(library
         .all_notes()

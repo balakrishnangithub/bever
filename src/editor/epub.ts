@@ -155,7 +155,7 @@ export interface ChapterPage {
 }
 
 /** A link in a chapter that goes to another chapter of the book is given this address. */
-export const chapterAddress = (index: number) => `#chapter-${index}`;
+const chapterAddress = (index: number) => `#chapter-${index}`;
 export const chapterOfAddress = (address: string): number | null => {
   const match = /^#chapter-(\d+)$/.exec(address);
   return match ? Number(match[1]) : null;

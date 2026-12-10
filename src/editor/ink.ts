@@ -119,7 +119,7 @@ export const PEN_COLORS = [
 export const PEN_SIZES = [1, 1.5, 2.4, 3.9, 5.4, 6.3, 8.96];
 export const HIGHLIGHTER_SIZES = [7.3, 14.6, 24.4, 34.1, 43.9];
 /** How strongly a highlighter covers what is under it. */
-export const HIGHLIGHTER_ALPHA = 59 / 255;
+const HIGHLIGHTER_ALPHA = 59 / 255;
 
 /** The papers Evernote offers: white, dark, and six tints. */
 export const BACKGROUNDS = [
@@ -367,7 +367,7 @@ export function inkBounds(strokes: InkStroke[]): Bounds | null {
 }
 
 /** Room left around the strokes in a saved picture, in pixels. */
-export const PICTURE_MARGIN = 5;
+const PICTURE_MARGIN = 5;
 
 /** The largest side of a picture a sketch is saved as, in pixels. */
 export const LARGEST_SIDE = 8192;
@@ -709,7 +709,7 @@ export function rectangleStroke(box: Bounds, color: number, width: number) {
 }
 
 /** A triangle through three corners, x and y in turn. */
-export function triangleStroke(corners: number[], color: number, width: number) {
+function triangleStroke(corners: number[], color: number, width: number) {
   const closed = [...corners.slice(0, 6), corners[0] ?? 0, corners[1] ?? 0];
   return shapeStroke(STROKE.triangle, closed, null, 0xa9000001, color, width);
 }

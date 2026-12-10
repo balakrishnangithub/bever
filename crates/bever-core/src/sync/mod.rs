@@ -57,7 +57,6 @@ use crate::{
     db::Library,
     error::{BeverError, Result},
     models::{SyncProgress, SyncReport},
-    pcloud::{PCloudClient, PCloudCredentials},
 };
 
 /// Folder a library synchronizes with unless told otherwise.
@@ -215,19 +214,6 @@ impl Progress<'_> {
     pub(crate) fn seen(&mut self, report: &SyncReport) {
         self.record.seen(report, self.remote.metrics());
     }
-}
-
-pub fn sync_with_pcloud(library: &Library, credentials: PCloudCredentials) -> Result<SyncReport> {
-    sync_with_pcloud_progress(library, credentials, |_| {})
-}
-
-pub fn sync_with_pcloud_progress(
-    library: &Library,
-    credentials: PCloudCredentials,
-    progress: impl FnMut(SyncProgress),
-) -> Result<SyncReport> {
-    let client = PCloudClient::new(credentials)?;
-    sync_with_remote(library, &client, &SyncOptions::default(), progress)
 }
 
 pub fn sync_with_remote(

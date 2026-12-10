@@ -83,6 +83,17 @@ describe('Evernote content in the editor', () => {
     editor.destroy();
   });
 
+  it('reads a highlight as Evernote wrote one before 2020, in its colour', () => {
+    const editor = editorWith(
+      '<p>Before <span style="background-color: rgb(255, 250, 165);-evernote-highlight:true;">marked then</span> after.</p>',
+    );
+    const html = editor.getHTML();
+    expect(html).toMatch(/<mark[^>]*>marked then<\/mark>/);
+    expect(html).toMatch(/<mark[^>]*rgb\(255, 250, 165\)/);
+    expect(html).not.toMatch(/<mark[^>]*>Before/);
+    editor.destroy();
+  });
+
   it('keeps a text colour on a highlighted span', () => {
     const editor = editorWith(
       '<p><span style="--en-highlight:yellow;background-color: #ffef9e; color: rgb(200, 0, 0);">both</span></p>',

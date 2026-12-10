@@ -623,7 +623,7 @@ impl YDoc {
         };
         let mut head = queues
             .get_mut(&target)
-            .and_then(|queue| queue.pop_front())
+            .and_then(std::collections::VecDeque::pop_front)
             .expect("a target has items");
         loop {
             if !head.skip {
@@ -632,7 +632,9 @@ impl YDoc {
                     return Err(invalid("items of one client are missing"));
                 }
                 if let Some(client) = self.missing(&head) {
-                    let waiting = queues.get_mut(&client).and_then(|queue| queue.pop_front());
+                    let waiting = queues
+                        .get_mut(&client)
+                        .and_then(std::collections::VecDeque::pop_front);
                     let Some(next) = waiting else {
                         return Err(invalid("it refers to items that are not in it"));
                     };
@@ -646,7 +648,10 @@ impl YDoc {
             }
             if let Some(waiting) = stack.pop() {
                 head = waiting;
-            } else if let Some(next) = queues.get_mut(&target).and_then(|queue| queue.pop_front()) {
+            } else if let Some(next) = queues
+                .get_mut(&target)
+                .and_then(std::collections::VecDeque::pop_front)
+            {
                 head = next;
             } else {
                 match next_target(&mut order, &queues) {
@@ -654,7 +659,7 @@ impl YDoc {
                         target = client;
                         head = queues
                             .get_mut(&target)
-                            .and_then(|queue| queue.pop_front())
+                            .and_then(std::collections::VecDeque::pop_front)
                             .expect("a target has items");
                     }
                     None => return Ok(()),

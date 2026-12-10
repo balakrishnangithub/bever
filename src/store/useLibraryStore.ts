@@ -272,7 +272,7 @@ export const useLibraryStore = create<LibraryState>((set, get) => {
   const open = async (id: string | null, quiet: boolean) => {
     const sequence = ++selectSequence;
     // Whatever was typed in the open note is stored before it is replaced.
-    await editorSession.flush().catch(() => undefined);
+    await editorSession.settle();
     if (sequence !== selectSequence) return;
     if (!id) {
       set({ selectedNote: null });
@@ -546,7 +546,7 @@ export const useLibraryStore = create<LibraryState>((set, get) => {
 
     createNote: async () => {
       const sequence = ++selectSequence;
-      await editorSession.flush().catch(() => undefined);
+      await editorSession.settle();
       try {
         const note = await api.createNote(get().filter.notebookId);
         await Promise.all([get().refreshNotes(), get().refreshOverview()]);
@@ -586,7 +586,7 @@ export const useLibraryStore = create<LibraryState>((set, get) => {
       return renamed;
     },
     deleteNotebook: async (id) => {
-      await editorSession.flush().catch(() => undefined);
+      await editorSession.settle();
       const deleted = await changeOverview(() => api.deleteNotebook(id));
       if (!deleted) return false;
       if (get().filter.notebookId === id) await get().openView({});
@@ -607,13 +607,13 @@ export const useLibraryStore = create<LibraryState>((set, get) => {
     createTag: (name, parentId = null) => changeOverview(() => api.createTag(name, parentId)),
     setTagParent: (id, parentId) => changeOverview(() => api.setTagParent(id, parentId)),
     renameTag: async (id, name) => {
-      await editorSession.flush().catch(() => undefined);
+      await editorSession.settle();
       const renamed = await changeOverview(() => api.renameTag(id, name));
       if (renamed) await Promise.all([get().refreshNotes(), reloadSelectedNote()]);
       return renamed;
     },
     deleteTag: async (id) => {
-      await editorSession.flush().catch(() => undefined);
+      await editorSession.settle();
       const deleted = await changeOverview(() => api.deleteTag(id));
       if (!deleted) return false;
       if (get().filter.tagIds.includes(id)) {
@@ -633,7 +633,7 @@ export const useLibraryStore = create<LibraryState>((set, get) => {
       try {
         // The open note may be among them; what is typed in it is stored
         // first, so that the pin is not written over.
-        await editorSession.flush().catch(() => undefined);
+        await editorSession.settle();
         const changed = await api.setNotesPinned(ids, pinned);
         if (changed === 0) return;
         await Promise.all([get().refreshNotes(), reloadSelectedNote()]);
@@ -651,7 +651,7 @@ export const useLibraryStore = create<LibraryState>((set, get) => {
     trashNotes: async (ids) => {
       if (!ids.length) return;
       try {
-        await editorSession.flush().catch(() => undefined);
+        await editorSession.settle();
         const changed = await api.setNotesTrashed(ids, true);
         if (get().selectedNote && ids.includes(get().selectedNote!.id)) {
           set({ selectedNote: null, reading: false });
@@ -703,7 +703,7 @@ export const useLibraryStore = create<LibraryState>((set, get) => {
       set({ busy: true, error: null });
       try {
         // The open note may be among them; store its pending changes first.
-        await editorSession.flush().catch(() => undefined);
+        await editorSession.settle();
         const changed = await api.organizeNotes(noteIds, action, notebookId, tags);
         await Promise.all([get().refreshOverview(), get().refreshNotes()]);
         if (action !== 'copy') await reloadSelectedNote();
@@ -718,7 +718,7 @@ export const useLibraryStore = create<LibraryState>((set, get) => {
     exportNotes: async (scope, suggestedName) => {
       set({ busy: true, error: null });
       try {
-        await editorSession.flush().catch(() => undefined);
+        await editorSession.settle();
         const written = await api.exportNotes(scope, suggestedName);
         set({ busy: false });
         if (written !== null) set({ notice: `${plural(written, 'note')} exported.` });

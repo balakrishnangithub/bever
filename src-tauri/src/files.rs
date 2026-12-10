@@ -162,7 +162,7 @@ fn file_info(_state: &AppState, path: &FilePath) -> FileInfo {
                 .file_name()
                 .map(|name| name.to_string_lossy().into_owned())
                 .unwrap_or_default(),
-            size: path.metadata().map(|metadata| metadata.len()).unwrap_or(0),
+            size: path.metadata().map_or(0, |metadata| metadata.len()),
             mime: None,
         },
         FilePath::Url(url) => {
@@ -275,7 +275,7 @@ pub(crate) async fn import_enex(
         for (file_index, (source, notebook_name)) in sources.into_iter().enumerate() {
             let mut last_emit: Option<(Instant, String)> = None;
             let result = open_for_reading(app, &source.path).and_then(|file| {
-                let total_bytes = file.metadata().map(|metadata| metadata.len()).unwrap_or(0);
+                let total_bytes = file.metadata().map_or(0, |metadata| metadata.len());
                 import_enex_reader(
                     &state.library,
                     BufReader::with_capacity(1024 * 1024, file),

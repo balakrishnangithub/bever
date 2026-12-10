@@ -56,6 +56,35 @@ const server = await preview({
   }
   // A screen that follows the system is the dark one when the system is dark.
   expect(colours(":root[data-theme='system'] {")).toEqual(colours(":root[data-theme='dark'] {"));
+
+  // The colours of the picture of linked notes: five steps of one hue, each
+  // told from the ground it is drawn on as WCAG asks of what is not text
+  // (1.4.11, three to one), and each further from the ground than the one
+  // before, so that more links are seen as more.
+  const steps = (opening) => {
+    const from = css.indexOf(opening);
+    const block = css.slice(from, css.indexOf('}', from));
+    return [...block.matchAll(/--graph-\d:\s*(#[0-9a-f]{6})\b/gi)].map(([, hex]) => hex);
+  };
+  for (const [screen, opening, ground] of [
+    ['light', ':root {', light.bg],
+    ['dark', ":root[data-theme='dark'] {", dark.bg],
+  ]) {
+    const ramp = steps(opening);
+    expect(ramp, `the steps on a ${screen} screen`).toHaveLength(5);
+    const apart = ramp.map((hex) => contrast(hex, ground));
+    for (const [at, ratio] of apart.entries()) {
+      if (!(ratio >= 3))
+        throw new Error(
+          `on a ${screen} screen step ${at + 1} of the picture has a contrast of ${ratio.toFixed(2)}; it needs 3`,
+        );
+      if (at > 0 && !(ratio > apart[at - 1]))
+        throw new Error(
+          `on a ${screen} screen step ${at + 1} of the picture is no further from the ground than step ${at}`,
+        );
+    }
+  }
+  expect(steps(":root[data-theme='system'] {")).toEqual(steps(":root[data-theme='dark'] {"));
 }
 
 let browser;
@@ -4357,6 +4386,31 @@ try {
       });
     expect(await inked(), `${name}: the picture has something in it`).toBeGreaterThan(400);
     await graph.screenshot({ path: `test-results/bever-graph-${touch ? 'phone' : 'wide'}.png` });
+    // What the colours say is said beside the picture: five steps, each in
+    // the colour the picture draws it in.
+    const key = screen.locator('.graph-key li');
+    await expect(key).toHaveText(['Links', '1', '2–3', '4–7', '8–15', '16+']);
+    const keyColours = await key
+      .locator('i')
+      .evaluateAll((dots) => dots.map((dot) => getComputedStyle(dot).backgroundColor));
+    expect(new Set(keyColours).size).toBe(5);
+    await checkFullyInViewport(graph, screen.locator('.graph-key ul'));
+    // The names can be switched off, and stay off for the next visit; the
+    // note that is chosen keeps its name.
+    const namesSwitch = screen.getByLabel('Names of the notes');
+    const namedCount = async () => Number(await canvas.getAttribute('data-named'));
+    await expect(namesSwitch).toHaveAttribute('aria-pressed', 'true');
+    await press(namesSwitch);
+    await expect(namesSwitch).toHaveAttribute('aria-pressed', 'false');
+    await expect.poll(namedCount).toBe(0);
+    expect(await graph.evaluate(() => localStorage.getItem('bever.graphNames'))).toBe('off');
+    await find.fill('welcome');
+    await press(screen.locator('.graph-found button').first());
+    await expect.poll(namedCount).toBe(1);
+    await press(card.getByLabel('Close'));
+    await press(namesSwitch);
+    await expect.poll(namedCount).toBeGreaterThanOrEqual(touch ? 3 : 4);
+    await press(screen.getByLabel('Show all'));
 
     // A note is found by its title, and chosen: where it is kept, and what
     // it leads to and is led to from.
@@ -4464,6 +4518,106 @@ try {
     await context.close();
   }
 
+  // Text that Evernote encrypted is shown by its passphrase, in its place,
+  // and the note is not stored for it. The bar to find by stays at the top
+  // of the note, wide and on a phone.
+  for (const [name, viewport, touch] of [
+    ['a wide window', { width: 1360, height: 900 }, false],
+    ['a phone', { width: 412, height: 915 }, true],
+  ]) {
+    const context = await browser.newContext({ viewport, hasTouch: touch, isMobile: touch });
+    const secret = await context.newPage();
+    secret.on('pageerror', (error) => errors.push(error.message));
+    secret.on('console', (message) => {
+      if (message.type() === 'error') errors.push(message.text());
+    });
+    await secret.goto('http://127.0.0.1:7100/?demoCrypt', { waitUntil: 'domcontentloaded' });
+    await secret.locator('.loading-screen').waitFor({ state: 'detached', timeout: 90000 });
+    const press = (locator) => (touch ? locator.tap() : locator.click());
+    await press(secret.locator('.note-card', { hasText: 'Encrypted text' }).locator('.note-open'));
+    const blocks = secret.locator('.encrypted-block');
+    await expect(blocks).toHaveCount(2);
+    await expect(blocks.first()).toContainText('Hint: what the door is told');
+    // The older form is said to be one that is not opened, and has no button.
+    await expect(blocks.nth(1)).toContainText('in an older form that is not opened here');
+    await expect(blocks.nth(1).getByRole('button')).toHaveCount(0);
+    const stored = () => secret.evaluate(() => window.__beverDemoSaves ?? 0);
+    const before = await stored();
+    await press(blocks.first().getByRole('button', { name: 'Show' }));
+    const asking = secret.getByRole('dialog', { name: 'Show encrypted text' });
+    await expect(asking).toContainText('The note itself stays encrypted and is not changed.');
+    await expect(asking).toContainText('Hint: what the door is told');
+    // What is typed is not shown.
+    await expect(asking.locator('input')).toHaveAttribute('type', 'password');
+    await asking.locator('input').fill('not the passphrase');
+    await press(asking.getByRole('button', { name: 'Show', exact: true }));
+    await expect(asking).toContainText('That passphrase does not open this text.');
+    await expect(secret.locator('.encrypted-text')).toHaveCount(0);
+    await asking.locator('input').fill('open sesame');
+    await press(asking.getByRole('button', { name: 'Show', exact: true }));
+    const shown = secret.locator('.encrypted-text');
+    await expect(shown).toHaveText('The combination is 12-34-56.Ask for Mr Fox & say nothing.');
+    await expect(shown.locator('b')).toHaveText('12-34-56');
+    await expect(secret.locator('.encrypted-head')).toContainText('shown and not stored');
+    await secret.screenshot({ path: `test-results/bever-encrypted-${touch ? 'phone' : 'wide'}.png` });
+    // It was looked at: nothing was stored, then or a while after.
+    await secret.waitForTimeout(1500);
+    expect(await stored(), `${name}: showing encrypted text stores nothing`).toBe(before);
+    await expect(secret.locator('.discard-changes')).toHaveCount(0);
+    await press(secret.getByRole('button', { name: 'Hide', exact: true }));
+    await expect(shown).toHaveCount(0);
+    await expect(blocks.first().getByRole('button', { name: 'Show' })).toBeVisible();
+    // Shown again, and gone when the note is left and come back to.
+    await press(blocks.first().getByRole('button', { name: 'Show' }));
+    await asking.locator('input').fill('open sesame');
+    await press(asking.getByRole('button', { name: 'Show', exact: true }));
+    await expect(shown).toBeVisible();
+    if (touch) await press(secret.getByRole('button', { name: 'Back to notes' }));
+    await press(secret.locator('.note-card', { hasText: 'Welcome to Bever' }).locator('.note-open'));
+    await expect(secret.getByLabel('Note title')).toHaveValue('Welcome to Bever');
+    if (touch) await press(secret.getByRole('button', { name: 'Back to notes' }));
+    await press(secret.locator('.note-card', { hasText: 'Encrypted text' }).locator('.note-open'));
+    await expect(secret.getByLabel('Note title')).toHaveValue('Encrypted text');
+    await expect(shown).toHaveCount(0);
+    expect(await stored()).toBe(before);
+
+    // The bar to find by is at the top of the note, under its buttons and
+    // out of the text, and stays there when the note is moved.
+    await press(secret.getByRole('button', { name: 'Find in this note' }));
+    const bar = secret.locator('.note-find');
+    await expect(bar).toBeVisible();
+    const column = secret.locator('.document-column');
+    const place = async () => {
+      const [barBox, columnBox] = [await bar.boundingBox(), await column.boundingBox()];
+      return {
+        down: barBox.y - columnBox.y,
+        right: columnBox.x + columnBox.width - (barBox.x + barBox.width),
+      };
+    };
+    const atTop = await place();
+    expect(atTop.down, `${name}: the bar is just under the note's header`).toBeGreaterThanOrEqual(4);
+    expect(atTop.down).toBeLessThanOrEqual(12);
+    expect(atTop.right).toBeGreaterThanOrEqual(0);
+    await checkFullyInViewport(secret, bar);
+    // It is over nothing of the text.
+    const firstLine = await secret.locator('.note-prose > *').first().boundingBox();
+    const barBox = await bar.boundingBox();
+    expect(firstLine.y, `${name}: the text begins under the bar`).toBeGreaterThanOrEqual(
+      barBox.y + barBox.height - 1,
+    );
+    // A note long enough to move, moved: the bar is where it was.
+    await column.evaluate((element) => {
+      const tall = document.createElement('div');
+      tall.style.height = '2000px';
+      element.append(tall);
+      element.scrollTop = 600;
+    });
+    const moved = await place();
+    expect(Math.abs(moved.down - atTop.down), `${name}: the bar stays where it is`).toBeLessThanOrEqual(1);
+    await secret.screenshot({ path: `test-results/bever-find-bar-${touch ? 'phone' : 'wide'}.png` });
+    await context.close();
+  }
+
   // More linked notes than a library usually has: five thousand. The
   // picture is there at once and can be used while the notes are still
   // being arranged, which is done away from the page; a drawing takes a
@@ -4486,8 +4640,21 @@ try {
     await many.getByLabel('Show all').click();
     await expect(many.locator('.graph-status')).toHaveCount(0, { timeout: 120000 });
     // Not every note is named from afar, and no drawing is slow.
-    expect(Number(await canvas.getAttribute('data-named'))).toBeGreaterThan(20);
-    expect(Number(await canvas.getAttribute('data-named'))).toBeLessThanOrEqual(110);
+    // From afar only the notes joined to most are named: the first few,
+    // and the first of them a note that leads to many. Looked at closer,
+    // more are, the larger before the smaller.
+    const namedNow = async () => Number(await canvas.getAttribute('data-named'));
+    const afar = await namedNow();
+    expect(afar).toBeGreaterThanOrEqual(8);
+    expect(afar).toBeLessThanOrEqual(16);
+    await expect(canvas).toHaveAttribute('data-first', /^Contents /);
+    await many.getByLabel('Larger').click();
+    await many.getByLabel('Larger').click();
+    await many.getByLabel('Larger').click();
+    await expect.poll(namedNow).toBeGreaterThan(afar);
+    expect(await namedNow()).toBeLessThanOrEqual(110);
+    await many.getByLabel('Show all').click();
+    await expect.poll(namedNow).toBe(afar);
     const slowest = await many.evaluate(async () => {
       const element = document.querySelector('.link-graph canvas');
       const buttons = document.querySelectorAll('.graph-zoom button');

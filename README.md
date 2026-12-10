@@ -10,6 +10,8 @@ Bever is an independent project. It is not affiliated with, endorsed by, or spon
 
 ![The library, the list of notes with their pictures, and a note](docs/screenshots/library.png)
 
+![The notes that are joined by links, as a picture, with one of them chosen](docs/screenshots/linked.png)
+
 | What a search found, in text and in pictures                                                                      | A sketch, stroke by stroke                                              | On a phone                                                  |
 | ----------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------- | ----------------------------------------------------------- |
 | ![A note opened from a search, with the matches marked in its text and in a picture](docs/screenshots/search.png) | ![The sketch editor with a selected shape](docs/screenshots/sketch.png) | ![The list of notes on a phone](docs/screenshots/phone.png) |
@@ -28,7 +30,7 @@ Bever is an independent project. It is not affiliated with, endorsed by, or spon
 - The list of notes shows each note by its largest picture, by the one you choose from a picture's menu (**Use as note thumbnail**), or by none: the thumbnail is taken away, and brought back, in the note's information.
 - A note is pinned to the top of its notebook from its header, from its information, or for several notes at once from the list. The one pinned last stands first.
 - Tags nest inside tags, as deep as you like, and a notebook belongs to a stack; both are shown as they are, and names are listed with their numbers read as numbers (`note-2` before `note-10`).
-- **Linked notes** is a picture of the notes that are joined by links: a dot for each note, larger the more it is joined to, and a line for each link. It is moved with a finger or the mouse and made larger with two fingers, the wheel or its buttons; a note that is chosen says where it is kept, lists what it links to and what links to it, and is opened from there. It is drawn for as many linked notes as a library has: thousands are arranged in a few seconds, in the background.
+- **Linked notes** is a picture of the notes that are joined by links: a dot for each note and a line for each link. A note joined to more notes is larger and deeper in colour, so that the notes everything leads to are seen at a glance; from afar only those are named, and looking closer brings the names of the rest, which can also be switched off. It is moved with a finger or the mouse and made larger with two fingers, the wheel or its buttons; a note that is chosen says where it is kept, lists what it links to and what links to it, and is opened from there. It is drawn for as many linked notes as a library has: thousands are arranged in a few seconds, in the background.
 - **Notebooks** and **Tags** each have a screen of their own, reached from their heading in the sidebar: find one by name, unfold a stack or a tag that was found to what is in it, see how many notes each has, and rename, move, or delete it.
 
 **Editing**
@@ -55,7 +57,8 @@ Bever is an independent project. It is not affiliated with, endorsed by, or spon
 - ENEX import of several files at once, each into a notebook you choose, with progress, cancellation, and a summary of anything skipped.
 - ENEX export of notes, selections, and notebooks.
 - Original ENML, metadata, attachments, alternate resource data, and recognition text are kept. A note that has not been edited is exported with the ENML it was imported with.
-- Checklists, highlights, code blocks, encrypted blocks, and links between notes are understood.
+- Checklists, highlights, code blocks, encrypted text, and links between notes are understood.
+- Text that Evernote encrypted is shown when its passphrase is given, in its place in the note, until it is hidden again or the note is left. Neither the passphrase nor the text is kept, and the note stays encrypted and unchanged. It is the encryption Evernote has used since 2014 (AES); the older one is kept as it is and not opened.
 - Web clippings, and laid-out HTML pasted into a note such as rendered mathematics, are shown with their own layout and can be made editable.
 - Importing the same file twice does not create duplicates.
 - Importing from the Evernote application on the same computer also brings its stacks, the nesting of its tags, and its shortcuts, and gives a note that has no title the one Evernote shows for it.
@@ -66,7 +69,7 @@ Bever is an independent project. It is not affiliated with, endorsed by, or spon
 
 - Offline full-text search over titles, text, tags, notebooks, attachment names, and text recognised in images. What was found is ordered by where the words are: in the title first, then in the notebook's name, then in the tags, then in the text; and within each, notes that have the words in the order typed and close together come first (“my apple” before “my friend's apple” before “apple of my eye”). The passage that answers the search is shown. A search that finds nothing as typed is made again with the words of the library that are spelt nearly so (a letter missing, too many, or wrong, or two letters swapped), and says which it took.
 - A note opened from a search shows what the search found: in its text, and in its pictures, where the words are marked in their places. The marks can be switched off in the note's header.
-- Find in a note (Ctrl+F, or the button in the note's header) steps through its text and the text recognised in its pictures.
+- Find in a note (Ctrl+F, or the button in the note's header) steps through its text and the text recognised in its pictures. Its bar stays at the top of the note while the note moves under it.
 - Evernote-style operators and a filter panel for tags, dates, and content types. The panel offers the tags of the notes listed, each with the number of those notes that have it, and finds a tag as its name is typed; the other tags are there when asked for. What was typed stays while tags are ticked, with the keyboard, so that several tags it found are chosen one after the other.
 - Several tags chosen in the panel list the notes that have **all of them** or, when that is asked for, the notes that have **any of them**. With any of them a tag adds its notes to the list, so the panel then offers the tags of every note of the place, with how many notes each stands for.
 - The panel also says what the search box understands, for those who do not have it by heart.
@@ -238,13 +241,13 @@ To take the permission back, remove Google Drive in Settings, and remove Bever u
 
 ### pCloud
 
-1. Create or open a pCloud OAuth application. The bundled public client identifier is for the application details supplied during development; no client secret is included or needed for implicit token flow.
-2. Add the redirect URIs `http://127.0.0.1:53682/`, for Windows and other desktops, and `bever://oauth/pcloud`, for Android, then **allow implicit grant (token flow)** and save the pCloud application settings. The application registered for the bundled identifier has both.
-3. Open **Settings & sync → Add pCloud → Connect with browser**, or use the manual access-token option with the correct Global/Europe API region. A sign-in you have abandoned can be cancelled.
-4. Choose where the library is kept. Adding a storage asks for it, and **Choose folder…** asks again later:
+1. Open **Settings & sync → Add pCloud → Connect with browser**. Your browser opens pCloud's page; sign in and allow Bever. A sign-in you have abandoned can be cancelled. An access token can also be entered by hand, with the Global or Europe region it belongs to.
+2. Choose where the library is kept. Adding a storage asks for it, and **Choose folder…** asks again later:
    - **Start a new library** makes a folder for this library where you say, named `Bever` unless you name it otherwise. Take this for the first device of a library, and for a library that is to stay apart from one already in the account, such as another person's.
    - **Join an existing library** is for another device of a library that is in the storage already: open its folder, which says that it holds a library. A library found at `/Bever` is offered first.
-5. Choose **Sync now**. Bever creates `items`, `blobs`, `metadata.json` and `library.json` in that folder. The current operation, elapsed and network time, request count, and transferred bytes are visible while it runs.
+3. Choose **Sync now**. Bever creates `items`, `blobs`, `metadata.json` and `library.json` in that folder. The current operation, elapsed and network time, request count, and transferred bytes are visible while it runs.
+
+Bever as it is published signs in with a pCloud application that is registered for it, and nothing has to be set up. Whoever builds Bever with a client identifier of their own registers a pCloud OAuth application for it, with the redirect URIs `http://127.0.0.1:53682/` (Windows and other desktops) and `bever://oauth/pcloud` (Android) and the implicit grant (token flow) allowed; no client secret is needed.
 
 ### Several storages
 
@@ -265,7 +268,7 @@ What a run does:
 - Notebooks, stacks, and tags that have the same name on two devices are merged into one.
 - Attachments are transferred four at a time, streamed, and verified by SHA-256.
 
-Every device must run the same Bever version. Do not use synchronization as your only backup. See [the synchronization format](docs/sync.md) for the details and limits.
+Devices need not run the same version: every version from 1.0.0 on reads and writes the same folder, and leaves alone what it does not know. Do not use synchronization as your only backup. See [the synchronization format](docs/sync.md) for the details and limits.
 
 ## Uninstalling
 
@@ -288,19 +291,20 @@ Automated tests cover the following. None of them needs a network connection or 
 
 - **Rust core:** ENEX reading and writing (entities, CDATA, nested elements, damaged attachments, streamed attachment hashes), ENML conversion in both directions, links between notes, duplicate detection, search ranking, operators and dates, library management with deletion records, attachment storage and cleanup, background text recognition, and synchronization round trips between two libraries through an in-memory remote: push, pull, conflict copies, deletions, name merges, interrupted runs, a device joining while another is still uploading, and retries.
 - **Native shell:** attachment file names, byte ranges for media, link schemes, OAuth callbacks, and the worker's state.
-- **Interface:** saving drafts, stale responses, editor parsing and serialization, web clippings and what is removed from them, search snippets, import progress, the filter panel, and the keyboard in a dialog.
+- **Interface:** saving drafts, stale responses, editor parsing and serialization, web clippings and what is removed from them, search snippets, import progress, the filter panel, the keyboard in a dialog, the picture of linked notes (what is named, the arranging), and the opening of encrypted text.
 - **Browser check:** dialogs, menus, bulk actions, filters, the tags of a listing among six hundred and swipes on them from emulated fingers, a PDF of forty pages scrolled through and made larger by wheel, mouse and two fingers, going back out of everything that opens, the filter and the PDF preview in windows from a small phone to a large monitor, paging, tables, links, pictures and their annotations, sketches, web clippings and HTML content, the screens of notebooks and of tags, a list of 1,500 notes with its scroll bar, the expanded note, search marks and find in text and pictures, a note opened from a search left as it was stored, every kind of link to another note followed and gone back from, a link that says only an address shown by its note's title, the way back out of a notebook, a search and a note on a phone, a stack and a tag unfolded where a search found them, a selected mark on a picture made thicker and given another colour, the previews of a Markdown text, a script, a table, an EPUB book and an archive in a wide window and on a phone, note thumbnails, importing from the Evernote application, removing all data, and mobile navigation in light and dark themes; it also fails if anything is requested from the web, if a colour of text has a contrast of less than 4.5 to 1 on a surface it is written on, or if the box of a checklist cannot be pressed in 24 pixels.
 
 Bever was also reviewed against checklists that are not its own, for usability, accessibility, architecture and security; what held, what was fixed and what is open is in [Reviews](docs/reviews.md), with the scans that were run and how to run them again.
 
 Before a release these are also checked on Windows:
 
+- Every note of a library imported from Evernote is opened in the built application and held, letter by letter, against its own markup as Evernote wrote it: that all of it is drawn, and looks as it says (`scripts/audit-rendering.mjs`; what it found is in [Reviews](docs/reviews.md#what-is-drawn-against-what-evernote-wrote)).
 - Private exports (of 2 to 705 notes and up to 922 MiB) are imported, exported, and imported again; note text, metadata, tags, and attachment hashes must match. The files are not added to source control.
 - Libraries are synchronized with two storages at once in tests of the core, and in the built Windows application with stand-ins for pCloud, Google Drive and a WebDAV server.
 - Temporary libraries are synchronized through a real pCloud account in a folder made for the test, including a run that is cut off halfway and joined by a second device, and two libraries kept side by side in folders of their own.
 - The built Windows application is driven through its own window, with an empty library and with an imported one.
 
-The Android build is compiled and packaged for each release. Its file pickers, opening of attachments, and keyboard handling have not been run on a device as part of these checks.
+The Android build is compiled and packaged for each release. On a phone and on a tablet it is tried by hand and by scripts that drive it over USB, for the releases whose changes concern them; the changelog says for each release what was tried on a device and what was not. Those runs are not among the automated checks above.
 
 `test-results/` and `test-data/` hold local-only test artifacts and are ignored by Git.
 
@@ -312,7 +316,7 @@ The Android build is compiled and packaged for each release. Its file pickers, o
 - [Importing from the Evernote application](docs/evernote-local.md)
 - [Synchronization format and limitations](docs/sync.md)
 - [Publishing on F-Droid](docs/fdroid.md)
-- [Reviews: usability, accessibility, architecture, security](docs/reviews.md)
+- [Reviews: usability, accessibility, architecture, security, code quality](docs/reviews.md)
 - [Contributing](CONTRIBUTING.md)
 - [Security policy](SECURITY.md)
 

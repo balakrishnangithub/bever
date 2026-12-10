@@ -802,49 +802,10 @@ mod tests {
 
     #[test]
     fn two_libraries_are_synchronized_through_a_server() {
-        use crate::{
-            models::SaveNote,
-            sync::{sync_with_remote, SyncOptions},
-            Library,
-        };
-
         let (address, held) = server(true);
         let client = client(&address, "secret");
-        let directory = tempfile::tempdir().unwrap();
-        let library = |name: &str| {
-            Library::open_at(
-                directory.path().join(format!("{name}.db")),
-                directory.path().join(format!("{name}-blobs")),
-            )
-            .unwrap()
-        };
-        let (first, second) = (library("first"), library("second"));
-        for index in 0..5 {
-            let note = first.create_note(None).unwrap();
-            first
-                .save_note(&SaveNote {
-                    id: note.id.clone(),
-                    notebook_id: note.notebook_id,
-                    title: format!("Note {index} & more"),
-                    content_html: "<p>Body</p>".into(),
-                    attributes: serde_json::json!({}),
-                    tags: Vec::new(),
-                    base_revision: None,
-                })
-                .unwrap();
-            if index == 0 {
-                first
-                    .add_resource(&note.id, &mut &b"attached"[..], "file.bin", None)
-                    .unwrap();
-            }
-        }
-        let run = |library: &Library| {
-            sync_with_remote(library, &client, &SyncOptions::default(), |_| {}).unwrap()
-        };
-        let sent = run(&first);
-        assert_eq!((sent.pushed, sent.blobs_uploaded), (5, 1));
         // Each note is a request of its own, where pCloud takes them in one.
-        let puts = |held: &Arc<Mutex<Held>>| {
+        let puts = || {
             held.lock()
                 .unwrap()
                 .asked
@@ -852,19 +813,14 @@ mod tests {
                 .filter(|asked| asked.starts_with("PUT /dav/Bever/items/"))
                 .count()
         };
-        assert_eq!(puts(&held), 5);
-        let received = run(&second);
-        assert_eq!((received.pulled, received.blobs_downloaded), (5, 1));
-        run(&first);
-        run(&second);
         // With nothing to do, the two listings and no more: what an upload
         // was answered with is what the listings say.
-        for library in [&first, &second] {
-            let before = client.metrics().remote_requests;
-            let idle = run(library);
-            assert_eq!((idle.pushed, idle.pulled), (0, 0));
-            assert_eq!(client.metrics().remote_requests - before, 2);
-        }
+        crate::sync::remote::trial::two_libraries_meet(
+            &client,
+            |index| format!("Note {index} & more"),
+            || assert_eq!(puts(), 5),
+            2,
+        );
     }
 
     #[test]

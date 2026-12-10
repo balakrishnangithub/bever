@@ -119,7 +119,7 @@ function NoteEditor({ note, onBack, focused, onToggleFocus }: WorkspaceProps & {
   // While this editor is open, the rest of the application can ask it to
   // save; it also saves when the window is hidden and when it goes away.
   useEffect(() => {
-    const save = () => void controller.flush().catch(() => undefined);
+    const save = () => void controller.settle();
     const unregister = editorSession.register({
       noteId: controller.noteId,
       flush: () => controller.flush(),
@@ -246,6 +246,7 @@ function NoteEditor({ note, onBack, focused, onToggleFocus }: WorkspaceProps & {
       .then((found) => {
         if (!stale) setVersions(found);
       })
+      // Without them the list says there are none kept, which costs nothing.
       .catch(() => undefined);
     return () => {
       stale = true;
@@ -256,7 +257,7 @@ function NoteEditor({ note, onBack, focused, onToggleFocus }: WorkspaceProps & {
   const restore = async (version: number, title: string, text: string, confirmLabel: string) => {
     if (!(await dialogs.confirm({ title, message: text, confirmLabel }))) return;
     try {
-      await controller.flush().catch(() => undefined);
+      await controller.settle();
       const restored = await api.restoreNoteVersion(note.id, version);
       controller.replace(restored);
       setSelectedNote(restored);
@@ -358,7 +359,7 @@ function NoteEditor({ note, onBack, focused, onToggleFocus }: WorkspaceProps & {
               aria-label={locked ? 'Unlock this note' : 'Lock this note'}
               aria-pressed={locked}
               onClick={() => {
-                if (!locked) void controller.flush().catch(() => undefined);
+                if (!locked) void controller.settle();
                 setLocked(!locked);
               }}
             >
@@ -474,6 +475,8 @@ function NoteEditor({ note, onBack, focused, onToggleFocus }: WorkspaceProps & {
       </header>
       <div className={`workspace-body ${metadataOpen ? 'with-metadata' : ''}`}>
         <div className="document-column" tabIndex={0} aria-label="Note document">
+          {/* Where the editor shows its bar to find by: it stays at the top while the note moves. */}
+          <div className="note-find-place" />
           <div className="note-identity">
             <select
               aria-label="Notebook"

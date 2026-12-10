@@ -43,13 +43,15 @@ impl Library {
         let mime = mime
             .map(str::trim)
             .filter(|mime| !mime.is_empty() && *mime != "application/octet-stream")
-            .map(str::to_owned)
-            .unwrap_or_else(|| {
-                mime_guess::from_path(file_name)
-                    .first_or_octet_stream()
-                    .essence_str()
-                    .to_owned()
-            });
+            .map_or_else(
+                || {
+                    mime_guess::from_path(file_name)
+                        .first_or_octet_stream()
+                        .essence_str()
+                        .to_owned()
+                },
+                str::to_owned,
+            );
         let (width, height) = if mime.starts_with("image/") {
             image::ImageReader::open(self.blob_path(&stored.sha256)?)
                 .ok()

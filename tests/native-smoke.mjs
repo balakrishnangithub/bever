@@ -937,6 +937,58 @@ try {
   });
   check('asked to, it is imported without the picture, which the note shows as missing');
 
+  // Text that Evernote encrypted is opened by what the web view itself
+  // offers for it, which it offers only to a page it trusts: the
+  // application's own window has to be one. A made-up text, encrypted the
+  // way Evernote does, is opened here with its passphrase and not with another.
+  const opened = await page.evaluate(async () => {
+    const payload =
+      'RU5DMB8wQVJjdIWWp7jJ2uv8DR4+T2BxgpOktcbX6PkKGyw9XW5/kKGyw9Tl9gcYKTpLXFKjWdDDRP5fkMBYTxxBbbQd0Te3DXKphY9T7UCU/GM18VxzZqh6nanVAgb3dFjDy3AcIvGOBWmu2cfJDsV6Q8sqFrVIHXz68Mwqu+UL74VUir8Jc5fw8ICI4ZVygkPkfErqWHGLE9LqMfaF6MpKaYbMrwsJesnoxSRCcx7DNeD5';
+    if (!globalThis.crypto?.subtle) return 'the web view offers no cryptography here';
+    const bytes = Uint8Array.from(atob(payload), (letter) => letter.charCodeAt(0));
+    const body = bytes.length - 32;
+    const attempt = async (passphrase) => {
+      const typed = await crypto.subtle.importKey(
+        'raw',
+        new TextEncoder().encode(passphrase),
+        'PBKDF2',
+        false,
+        ['deriveBits'],
+      );
+      const derived = (salt) =>
+        crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt, iterations: 50000 }, typed, 128);
+      const checkKey = await crypto.subtle.importKey(
+        'raw',
+        await derived(bytes.subarray(20, 36)),
+        { name: 'HMAC', hash: 'SHA-256' },
+        false,
+        ['verify'],
+      );
+      if (!(await crypto.subtle.verify('HMAC', checkKey, bytes.subarray(body), bytes.subarray(0, body))))
+        return null;
+      const key = await crypto.subtle.importKey(
+        'raw',
+        await derived(bytes.subarray(4, 20)),
+        'AES-CBC',
+        false,
+        ['decrypt'],
+      );
+      return new TextDecoder().decode(
+        await crypto.subtle.decrypt(
+          { name: 'AES-CBC', iv: bytes.subarray(36, 52) },
+          key,
+          bytes.subarray(52, body),
+        ),
+      );
+    };
+    return [
+      (await attempt('not it')) === null,
+      (await attempt('open sesame'))?.startsWith('<div>The combination is'),
+    ].join(' ');
+  });
+  expect(opened).toBe('true true');
+  check('the window can open text that Evernote encrypted, by its passphrase only');
+
   // A link to another note, made while writing: it has the mark of a note
   // before it; the filter finds the note by it; and the two notes are in
   // the picture of what is joined to what, which the library reads out of
@@ -979,6 +1031,11 @@ try {
   const picture = page.locator('.link-graph');
   await expect(picture.locator('h1 span')).toHaveText('2 notes · 1 link', { timeout: 15000 });
   await expect(picture.locator('.graph-status')).toHaveCount(0, { timeout: 30000 });
+  await expect(picture.locator('canvas')).toHaveAttribute('data-named', '2');
+  await expect(picture.locator('.graph-key li')).toHaveCount(6);
+  await picture.getByLabel('Names of the notes').click();
+  await expect(picture.locator('canvas')).toHaveAttribute('data-named', '0');
+  await picture.getByLabel('Names of the notes').click();
   await expect(picture.locator('canvas')).toHaveAttribute('data-named', '2');
   await picture.getByLabel('Find a linked note').fill('leads on');
   await picture.locator('.graph-found button').first().click();

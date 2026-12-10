@@ -100,6 +100,7 @@ export function SyncStorages({
     void api
       .cancelPcloudConnect()
       .then(onPcloud)
+      // A sign-in that could not be called off ends by itself, signed in or not.
       .catch(() => undefined);
     onNotice(null);
   };
@@ -174,6 +175,7 @@ export function SyncStorages({
       void api
         .pcloudStatus()
         .then(onPcloud)
+        // Only what is shown of the sign-in is brought up to date.
         .catch(() => undefined);
     onNotice({
       text: `This library is no longer synchronized with ${storage.label}. What is there was left as it is.`,

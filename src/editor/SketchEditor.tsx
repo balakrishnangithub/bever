@@ -25,6 +25,7 @@ import { createPortal } from 'react-dom';
 
 import { useBackCloses } from '../lib/useBackCloses';
 import { useModalFocus } from '../lib/useModalFocus';
+import { historyKey } from './historyKey';
 import { canvasPngSoon } from './canvasPng';
 import { leaveField } from '../lib/windowHeight';
 
@@ -455,20 +456,14 @@ export function SketchEditor({ bytes, blank, name, onSave, onClose }: Props) {
 
   useEffect(() => {
     const keys = (event: KeyboardEvent) => {
-      const modifier = event.ctrlKey || event.metaKey;
       if (event.key === 'Escape') {
         event.preventDefault();
         event.stopPropagation();
         if (menu) setMenu(null);
         else if (selection.length) setSelection([]);
         else if (!changed) onClose();
-      } else if (modifier && event.key.toLowerCase() === 'z') {
-        event.preventDefault();
-        if (event.shiftKey) redo();
-        else undo();
-      } else if (modifier && event.key.toLowerCase() === 'y') {
-        event.preventDefault();
-        redo();
+      } else if (historyKey(event, undo, redo)) {
+        return;
       } else if ((event.key === 'Delete' || event.key === 'Backspace') && selection.length) {
         event.preventDefault();
         removeSelected();

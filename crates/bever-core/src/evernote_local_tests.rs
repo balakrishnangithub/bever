@@ -243,7 +243,6 @@ fn finds_the_account_and_says_what_it_holds() {
     let evernote = Evernote::new();
     let account = evernote.account();
     assert_eq!(account.user_id, "42");
-    assert!(has_notebooks(&account));
     let overview = account.overview().unwrap();
     assert_eq!(
         overview.notebooks,
@@ -1020,7 +1019,7 @@ fn a_note_with_parts_missing_never_replaces_or_doubles_one_that_is_here() {
     library
         .save_note(&SaveNote {
             id: whole.id.clone(),
-            notebook_id: whole.notebook_id.clone(),
+            notebook_id: whole.notebook_id,
             title: "First note".into(),
             content_html: "<p>Changed here</p>".into(),
             attributes: serde_json::json!({}),
@@ -1044,7 +1043,7 @@ fn a_note_changed_here_while_it_lacked_attachments_is_kept_beside_the_whole_one(
     library
         .save_note(&SaveNote {
             id: partial.id.clone(),
-            notebook_id: partial.notebook_id.clone(),
+            notebook_id: partial.notebook_id,
             title: "First note, changed here".into(),
             content_html: "<p>Changed here</p>".into(),
             attributes: serde_json::json!({}),
@@ -1705,7 +1704,7 @@ fn a_library_imported_before_gets_its_thumbnails_and_pins_by_importing_again() {
             title: first.title.clone(),
             content_html: "<p>Written here</p>".into(),
             attributes: first.attributes.clone(),
-            tags: first.tags.clone(),
+            tags: first.tags,
             base_revision: None,
         })
         .unwrap();

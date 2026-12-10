@@ -496,29 +496,6 @@ impl Library {
         )
     }
 
-    /// Imports a note some of whose attachments could not be had: its text
-    /// names them, and they are not among its resources. Such a form is
-    /// imported where the library has none of the note, and takes the place
-    /// of an earlier one only where that loses nothing; it never stands
-    /// beside another form of the note. The whole note, imported later,
-    /// takes its place.
-    pub fn import_enex_note_partial(
-        &self,
-        imported: EnexNote,
-        notebook_id: &str,
-        run_mark: i64,
-    ) -> Result<ImportNoteResult> {
-        self.import_note_form(
-            imported,
-            notebook_id,
-            run_mark,
-            ImportForm {
-                partial: true,
-                identified: false,
-            },
-        )
-    }
-
     fn import_note_form(
         &self,
         imported: EnexNote,

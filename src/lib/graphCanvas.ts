@@ -4,6 +4,7 @@ import {
   noteAt,
   radiusOf,
   shortTitle,
+  stepOf,
   zoomed,
   type GraphShape,
   type GraphView,
@@ -30,6 +31,8 @@ export interface GraphCanvas {
   move: (positions: Float32Array) => void;
   /** The note that is chosen, or -1 for none. */
   select: (note: number) => void;
+  /** Whether notes are named in the picture. The note looked at is named either way. */
+  setNames: (shown: boolean) => void;
   /**
    * Brings a note to the middle, looked at closely enough to read; or to
    * this part of the width and of the height, where something lies over
@@ -64,6 +67,10 @@ const FULL_TURN = Math.PI * 2;
 const PLACES_FROM = 1.5;
 /** How many letters of its title a note is named by in the picture. */
 const NAME_LETTERS = 28;
+/** A note is named once it is drawn this large, in points of the screen from its middle to its edge. */
+const NAMED_FROM = 5;
+/** The colours of the steps of how many notes a note is joined to, where the stylesheet gives none. */
+const STEP_COLOURS = ['#9f867a', '#a57358', '#a75a2f', '#914006', '#632a03'];
 
 export function graphCanvas(canvas: HTMLCanvasElement, on: GraphCanvasEvents): GraphCanvas {
   let shape: GraphShape | null = null;
@@ -75,6 +82,7 @@ export function graphCanvas(canvas: HTMLCanvasElement, on: GraphCanvasEvents): G
   let height = 0;
   let selected = -1;
   let hover = -1;
+  let names = true;
   /** The picture was moved by hand, and is left where it was put. */
   let byHand = false;
   let frame = 0;
@@ -114,12 +122,13 @@ export function graphCanvas(canvas: HTMLCanvasElement, on: GraphCanvasEvents): G
     const colour = (name: string, otherwise: string) => style.getPropertyValue(name).trim() || otherwise;
     const ink = colour('--ink', '#222');
     const muted = colour('--muted', '#666');
+    const stepColours = STEP_COLOURS.map((otherwise, step) => colour(`--graph-${step + 1}`, otherwise));
     const faint = colour('--faint', '#777');
     const accent = colour('--accent', '#a3501e');
     const ground = colour('--panel', '#fff');
 
     const { k, x, y } = view;
-    const { count, edges, degree, offsets, neighbours } = shape;
+    const { count, edges, degree, offsets, neighbours, steps } = shape;
     if (onScreen.length !== count * 2) onScreen = new Float32Array(count * 2);
     for (let note = 0; note < count; note += 1) {
       onScreen[note * 2] = positions[note * 2]! * k + x;
@@ -159,22 +168,26 @@ export function graphCanvas(canvas: HTMLCanvasElement, on: GraphCanvasEvents): G
     }
     context.stroke();
 
-    // The notes, in one fill. From afar a note is a point, which is drawn as a square.
+    // The notes, one fill for each step of how many they are joined to:
+    // the more, the deeper the colour, the few with most drawn last and on
+    // top. From afar a note is a point, which is drawn as a square.
     context.globalAlpha = focus >= 0 ? 0.32 : 1;
-    context.fillStyle = muted;
-    context.beginPath();
-    for (let note = 0; note < count; note += 1) {
-      const sx = onScreen[note * 2]!;
-      const sy = onScreen[note * 2 + 1]!;
-      const size = sizeOf(note);
-      if (sx + size < 0 || sx - size > width || sy + size < 0 || sy - size > height) continue;
-      if (size < 2.2) context.rect(sx - size, sy - size, size * 2, size * 2);
-      else {
-        context.moveTo(sx + size, sy);
-        context.arc(sx, sy, size, 0, FULL_TURN);
+    for (let step = 0; step < steps.length; step += 1) {
+      context.fillStyle = stepColours[step]!;
+      context.beginPath();
+      for (const note of steps[step]!) {
+        const sx = onScreen[note * 2]!;
+        const sy = onScreen[note * 2 + 1]!;
+        const size = sizeOf(note);
+        if (sx + size < 0 || sx - size > width || sy + size < 0 || sy - size > height) continue;
+        if (size < 2.2) context.rect(sx - size, sy - size, size * 2, size * 2);
+        else {
+          context.moveTo(sx + size, sy);
+          context.arc(sx, sy, size, 0, FULL_TURN);
+        }
       }
+      context.fill();
     }
-    context.fill();
     context.globalAlpha = 1;
 
     const ring = (note: number) => {
@@ -199,17 +212,16 @@ export function graphCanvas(canvas: HTMLCanvasElement, on: GraphCanvasEvents): G
       }
       context.stroke();
       context.globalAlpha = 1;
-      context.fillStyle = accent;
-      context.beginPath();
-      for (const note of near) {
-        const size = Math.max(sizeOf(note), 2.5);
-        context.moveTo(onScreen[note * 2]! + size, onScreen[note * 2 + 1]!);
+      // Each in its own colour, and not dimmed as the rest are.
+      const whole = (note: number, least: number) => {
+        const size = Math.max(sizeOf(note), least);
+        context.fillStyle = stepColours[stepOf(degree[note]!)]!;
+        context.beginPath();
         context.arc(onScreen[note * 2]!, onScreen[note * 2 + 1]!, size, 0, FULL_TURN);
-      }
-      const size = Math.max(sizeOf(focus), 3.5);
-      context.moveTo(fx + size, fy);
-      context.arc(fx, fy, size, 0, FULL_TURN);
-      context.fill();
+        context.fill();
+      };
+      for (const note of near) whole(note, 2.5);
+      whole(focus, 3.5);
     }
     if (selected >= 0) ring(selected);
 
@@ -217,23 +229,25 @@ export function graphCanvas(canvas: HTMLCanvasElement, on: GraphCanvasEvents): G
     // to before the rest, and then of as many as have room.
     const family = style.fontFamily || 'sans-serif';
     const always = [focus, selected].filter((note) => note >= 0);
-    const named = namedNotes(
-      shape,
-      positions,
-      view,
-      width,
-      height,
-      width < 700 ? 45 : 110,
-      // A name is about as wide as its letters are many; that is near
-      // enough to keep two names apart, and costs nothing to know.
-      (note) => Math.min((titles[note] ?? '').trim().length || 8, NAME_LETTERS) * 6.4 + 10,
-      always,
-      near ?? [],
-      (note) => sizeOf(note) + 4,
-      // With its notebook under it, a name is two lines: the name of the
-      // note looked at always, and every name once looked at closely.
-      (note) => (k >= PLACES_FROM || note === focus || note === selected ? 27 : 15),
-    );
+    // With the names switched off, only the note looked at has one.
+    const named = names
+      ? namedNotes(shape, positions, view, {
+          width,
+          height,
+          limit: width < 700 ? 45 : 110,
+          top: width < 700 ? 8 : 16,
+          worthOf: (note) => sizeOf(note) >= NAMED_FROM,
+          // A name is about as wide as its letters are many; that is near
+          // enough to keep two names apart, and costs nothing to know.
+          wideOf: (note) => Math.min((titles[note] ?? '').trim().length || 8, NAME_LETTERS) * 6.4 + 10,
+          lowerOf: (note) => sizeOf(note) + 4,
+          // With its notebook under it, a name is two lines: the name of the
+          // note looked at always, and every name once looked at closely.
+          highOf: (note) => (k >= PLACES_FROM || note === focus || note === selected ? 27 : 15),
+          first: always,
+          sooner: near ?? [],
+        })
+      : [...new Set(always)];
     const beside = near ? new Set<number>(near) : null;
     context.textAlign = 'center';
     context.textBaseline = 'top';
@@ -268,6 +282,8 @@ export function graphCanvas(canvas: HTMLCanvasElement, on: GraphCanvasEvents): G
     canvas.dataset.drawn = (performance.now() - began).toFixed(1);
     canvas.dataset.zoom = k.toFixed(4);
     canvas.dataset.named = String(named.length);
+    // The first of them, which is the one joined to most of those in sight.
+    canvas.dataset.first = named.length ? (titles[named[0]!] ?? '') : '';
   }
 
   const pointOf = (event: { clientX: number; clientY: number }) => {
@@ -439,6 +455,11 @@ export function graphCanvas(canvas: HTMLCanvasElement, on: GraphCanvasEvents): G
     select: (note) => {
       if (note === selected) return;
       selected = note;
+      schedule();
+    },
+    setNames: (shown) => {
+      if (shown === names) return;
+      names = shown;
       schedule();
     },
     centre: (note, at = { x: 0.5, y: 0.5 }) => {

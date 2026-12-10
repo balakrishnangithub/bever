@@ -1,10 +1,12 @@
 import { EditorContent, useEditor } from '@tiptap/react';
 import { ChevronDown, ChevronUp, X } from 'lucide-react';
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 
 import { api } from '../lib/api';
 import { dialogs } from '../lib/dialogs';
 import { withLinkTitles } from '../lib/noteLinks';
+import { withBlockStyles } from './blockStyles';
 import { onWindowShortened } from '../lib/windowHeight';
 import { useBackCloses } from '../lib/useBackCloses';
 import { useModalFocus } from '../lib/useModalFocus';
@@ -74,6 +76,13 @@ export function RichEditor({
   const [drawing, setDrawing] = useState<{ fileName: string; id: string; at: number } | null>(null);
   const [, setVersion] = useState(0);
   const [linkDialog, setLinkDialog] = useState(false);
+  // The bar to find by is shown where the note's window keeps a place for
+  // it, at the top and out of the text, which moves under it. An editor
+  // that stands alone has no such place and shows the bar in itself.
+  const [findPlace, setFindPlace] = useState<Element | null>(null);
+  const placeFind = useCallback((element: HTMLDivElement | null) => {
+    setFindPlace(element?.closest('.document-column')?.querySelector('.note-find-place') ?? null);
+  }, []);
   const [findOpen, setFindOpen] = useState(false);
   const [findQuery, setFindQuery] = useState('');
   const [findCount, setFindCount] = useState(0);
@@ -98,7 +107,7 @@ export function RichEditor({
       extensions: createExtensions(),
       // Shown with the titles of the notes that its links say only the
       // addresses of; what is stored goes on saying the addresses.
-      content: withLinkTitles(note.contentHtml),
+      content: withBlockStyles(withLinkTitles(note.contentHtml)),
       editable,
       immediatelyRender: false,
       editorProps: {
@@ -268,7 +277,7 @@ export function RichEditor({
   useEffect(() => {
     if (!editor || shownVersion.current === contentVersion) return;
     shownVersion.current = contentVersion;
-    editor.commands.setContent(withLinkTitles(note.contentHtml), { emitUpdate: false });
+    editor.commands.setContent(withBlockStyles(withLinkTitles(note.contentHtml)), { emitUpdate: false });
     shown.current = { html: note.contentHtml, face: faceOf(editor.state.doc) };
   }, [editor, contentVersion, note.contentHtml]);
 
@@ -442,8 +451,50 @@ export function RichEditor({
     editor.chain().focus().extendMarkRange('link').setLink({ href: address }).run();
   };
 
+  const findBar = (
+    <div className="note-find" role="dialog" aria-label="Find in note">
+      <input
+        autoFocus
+        aria-label="Find in note content"
+        placeholder="Find in this note…"
+        value={findQuery}
+        onChange={(event) => setFindQuery(event.target.value)}
+        onKeyDown={(event) => {
+          if (event.key === 'Enter') {
+            event.preventDefault();
+            moveFind(event.shiftKey ? -1 : 1);
+          }
+          if (event.key === 'Escape') {
+            event.preventDefault();
+            event.stopPropagation();
+            closeFind();
+          }
+        }}
+      />
+      <span
+        aria-live="polite"
+        title={
+          findPictures && finding
+            ? `${findPictures} of them ${findPictures === 1 ? 'is a picture' : 'are pictures'} whose text matches`
+            : undefined
+        }
+      >
+        {finding ? (findCount ? `${findActive + 1} / ${findCount}` : 'No matches') : ''}
+      </span>
+      <button className="icon-button" onClick={() => moveFind(-1)} aria-label="Previous match">
+        <ChevronUp />
+      </button>
+      <button className="icon-button" onClick={() => moveFind(1)} aria-label="Next match">
+        <ChevronDown />
+      </button>
+      <button className="icon-button" onClick={closeFind} aria-label="Close find">
+        <X />
+      </button>
+    </div>
+  );
+
   return (
-    <div className={`rich-editor ${editable ? '' : 'read-only'}`}>
+    <div ref={placeFind} className={`rich-editor ${editable ? '' : 'read-only'}`}>
       {editable && (
         <EditorToolbar
           editor={editor}
@@ -453,47 +504,7 @@ export function RichEditor({
           onExternalLink={() => void editExternalLink()}
         />
       )}
-      {findOpen && (
-        <div className="note-find" role="dialog" aria-label="Find in note">
-          <input
-            autoFocus
-            aria-label="Find in note content"
-            placeholder="Find in this note…"
-            value={findQuery}
-            onChange={(event) => setFindQuery(event.target.value)}
-            onKeyDown={(event) => {
-              if (event.key === 'Enter') {
-                event.preventDefault();
-                moveFind(event.shiftKey ? -1 : 1);
-              }
-              if (event.key === 'Escape') {
-                event.preventDefault();
-                event.stopPropagation();
-                closeFind();
-              }
-            }}
-          />
-          <span
-            aria-live="polite"
-            title={
-              findPictures && finding
-                ? `${findPictures} of them ${findPictures === 1 ? 'is a picture' : 'are pictures'} whose text matches`
-                : undefined
-            }
-          >
-            {finding ? (findCount ? `${findActive + 1} / ${findCount}` : 'No matches') : ''}
-          </span>
-          <button className="icon-button" onClick={() => moveFind(-1)} aria-label="Previous match">
-            <ChevronUp />
-          </button>
-          <button className="icon-button" onClick={() => moveFind(1)} aria-label="Next match">
-            <ChevronDown />
-          </button>
-          <button className="icon-button" onClick={closeFind} aria-label="Close find">
-            <X />
-          </button>
-        </div>
-      )}
+      {findOpen && (findPlace ? createPortal(findBar, findPlace) : findBar)}
       <div className="note-zoom" ref={zoomFrame}>
         <EditorContent editor={editor} className="editor-content" />
       </div>

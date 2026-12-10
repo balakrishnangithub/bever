@@ -490,6 +490,156 @@ if (new URLSearchParams(window.location.search).has('demoClip')) {
   }
 }
 
+// `?demoLinked` adds notes that lead to each other, as notes kept for a
+// while do: a few that everything leads from, each with the notes of its
+// subject, and some that lead across. For the picture of linked notes.
+if (new URLSearchParams(window.location.search).has('demoLinked')) {
+  const subjects: [string, string[]][] = [
+    ['Start here', []],
+    [
+      'Reading list',
+      [
+        'The Overstory',
+        'Entangled Life',
+        'A Pattern Language',
+        'The Peregrine',
+        'Wilding',
+        'Underland',
+        'The Living Mountain',
+        'Otherlands',
+      ],
+    ],
+    [
+      'Garden diary',
+      [
+        'Seeds ordered',
+        'Raised beds plan',
+        'Compost notes',
+        'Pond liner sizes',
+        'Tomato varieties',
+        'Frost dates',
+        'Apple tree pruning',
+        'Bees seen this year',
+      ],
+    ],
+    [
+      'Trip to Lisbon',
+      [
+        'Flights and trains',
+        'Places to eat',
+        'Tram 28 route',
+        'Day trip to Sintra',
+        'Packing list',
+        'Museums and hours',
+      ],
+    ],
+    [
+      'Kitchen',
+      ['Sourdough schedule', 'Dal with spinach', 'Plum jam', 'Sunday pancakes', 'Shopping staples'],
+    ],
+    [
+      'House projects',
+      [
+        'Paint colours',
+        'Boiler service',
+        'Shelves for the hall',
+        'Window measurements',
+        'Electrician quotes',
+      ],
+    ],
+    [
+      'River survey',
+      [
+        'Field notes, north bank',
+        'Sightings table',
+        'Equipment checklist',
+        'Report outline',
+        'Meeting notes, 3 March',
+        'Budget',
+      ],
+    ],
+    [
+      'Learning Rust',
+      ['Ownership in my words', 'Error handling patterns', 'Crates to remember', 'Exercises done'],
+    ],
+    ['Ideas', ['Someday, maybe']],
+  ];
+  const across: [string, string][] = [
+    ['Packing list', 'Shopping staples'],
+    ['Bees seen this year', 'Field notes, north bank'],
+    ['Wilding', 'Garden diary'],
+    ['Raised beds plan', 'Compost notes'],
+    ['Report outline', 'Sightings table'],
+    ['Report outline', 'Budget'],
+    ['Plum jam', 'Apple tree pruning'],
+    ['Entangled Life', 'Compost notes'],
+    ['Day trip to Sintra', 'Tram 28 route'],
+    ['Ideas', 'Reading list'],
+    ['Ideas', 'House projects'],
+    ['Ideas', 'Learning Rust'],
+    ['Field notes, north bank', 'Sightings table'],
+    ['Garden diary', 'Reading list'],
+  ];
+  const idOf = (title: string) => `linked-${title.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`;
+  const leads = new Map<string, string[]>();
+  const lead = (from: string, to: string) => leads.set(from, [...(leads.get(from) ?? []), to]);
+  for (const [subject, titles] of subjects) {
+    if (subject !== 'Start here') lead('Start here', subject);
+    for (const title of titles) lead(subject, title);
+  }
+  for (const [from, to] of across) lead(from, to);
+  const all = subjects.flatMap(([subject, titles]) => [subject, ...titles]);
+  all.forEach((title, index) => {
+    const links = (leads.get(title) ?? [])
+      .map((to) => `<div><a href="bever://note/${idOf(to)}">${to}</a></div>`)
+      .join('');
+    addDemo({
+      id: idOf(title),
+      notebookId: subjects[1]![1].includes(title) || title === 'Reading list' ? 'notebook-reading' : inboxId,
+      title,
+      contentHtml: `<div>${title}.</div>${links}`,
+      originalEnml: null,
+      plainText: title,
+      createdAt: now - 3_000_000 - index * 60_000,
+      updatedAt: now - 3_000_000 - index * 60_000,
+      deletedAt: null,
+      attributes: {},
+      evernoteGuid: null,
+      tags: [],
+      resources: [],
+      revision: 1,
+    });
+  });
+}
+
+// `?demoCrypt` adds a note with text that is encrypted as Evernote does it:
+// made-up text, opened by the passphrase "open sesame", and beside it text
+// in the older form that is not opened here.
+if (new URLSearchParams(window.location.search).has('demoCrypt')) {
+  const encrypted =
+    'RU5DMB8wQVJjdIWWp7jJ2uv8DR4+T2BxgpOktcbX6PkKGyw9XW5/kKGyw9Tl9gcYKTpLXFKjWdDDRP5fkMBYTxxBbbQd0Te3DXKphY9T7UCU/GM18VxzZqh6nanVAgb3dFjDy3AcIvGOBWmu2cfJDsV6Q8sqFrVIHXz68Mwqu+UL74VUir8Jc5fw8ICI4ZVygkPkfErqWHGLE9LqMfaF6MpKaYbMrwsJesnoxSRCcx7DNeD5';
+  addDemo({
+    id: 'encrypted',
+    notebookId: inboxId,
+    title: 'Encrypted text',
+    contentHtml:
+      '<div>Before the secret.</div>' +
+      `<div><en-crypt hint="what the door is told" cipher="AES" length="128">${encrypted}</en-crypt></div>` +
+      '<div>After it, and one more in the older form:</div>' +
+      '<div><en-crypt hint="old" cipher="RC2" length="64">c2VjcmV0</en-crypt></div>',
+    originalEnml: null,
+    plainText: 'Before the secret. After it, and one more in the older form:',
+    createdAt: now - 940000,
+    updatedAt: now - 940000,
+    deletedAt: null,
+    attributes: {},
+    evernoteGuid: null,
+    tags: [],
+    resources: [],
+    revision: 1,
+  });
+}
+
 // `?demoTags=600` adds that many tags, and a note for each that has it and
 // the next one; every third note also has "shared". For choosing among more
 // tags than a list can show.

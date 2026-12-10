@@ -64,7 +64,7 @@ fn respond(app: &AppHandle, request: &Request<Vec<u8>>) -> Response<Vec<u8>> {
     let Ok(mut file) = state.library.open_blob(&resource.sha256) else {
         return plain(StatusCode::NOT_FOUND, "attachment file is missing");
     };
-    let total = file.metadata().map(|metadata| metadata.len()).unwrap_or(0);
+    let total = file.metadata().map_or(0, |metadata| metadata.len());
     // A picture saved from the web is often stored as "a file" and no more.
     // The page shows it by its name; it is told here what it is, since the
     // page is not let guess (`nosniff`, below).

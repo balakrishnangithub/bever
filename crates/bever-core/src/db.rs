@@ -609,7 +609,7 @@ mod tests {
         library
             .save_note(&crate::models::SaveNote {
                 id: note.id.clone(),
-                notebook_id: note.notebook_id.clone(),
+                notebook_id: note.notebook_id,
                 title: "Yearly report".into(),
                 content_html: "<p>Figures</p>".into(),
                 attributes: serde_json::json!({}),

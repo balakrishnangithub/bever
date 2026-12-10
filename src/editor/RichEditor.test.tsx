@@ -74,6 +74,30 @@ describe('a note that is opened', () => {
     return reported;
   }
 
+  it('shows text in the font and size its block names, and is not stored for it', async () => {
+    // A piece of code as an editor of code pastes it: one block that names
+    // the font and the size, a span in it with a colour of its own.
+    const pasted =
+      '<div style="font-family: Menlo, monospace; font-size: 9pt; color: #000000">' +
+      '<span style="color: #000080; font-weight: bold">class</span> Fox</div><div>After it.</div>';
+    for (const editable of [true, false]) {
+      const reported = await opened([], editable, pasted);
+      const letters = [...host.querySelectorAll<HTMLElement>('.note-prose span[style]')];
+      // Every letter of the block has the font and the size, and the word its colour as well.
+      expect(letters.map((span) => span.textContent).join('')).toBe('class Fox');
+      expect(
+        letters.every((span) => /Menlo/.test(span.style.fontFamily) && span.style.fontSize === '9pt'),
+      ).toBe(true);
+      expect(letters.find((span) => span.textContent === 'class')?.style.color).toBe('rgb(0, 0, 128)');
+      // The line after it is the note's own.
+      expect(host.querySelector('.note-prose')?.lastElementChild?.querySelector('span')).toBeNull();
+      // Shown so, the note is as it is stored: nothing is reported as changed.
+      expect(reported.every((html) => html === pasted)).toBe(true);
+      act(() => root.unmount());
+      root = createRoot(host);
+    }
+  });
+
   it('is not changed by the marks of the search it was opened from', async () => {
     const reported = await opened([{ text: 'barley', mode: 'prefix' }], true);
     // The marks are there, and so is the editor's empty line at the end:

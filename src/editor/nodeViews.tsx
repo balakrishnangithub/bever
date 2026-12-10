@@ -4,6 +4,7 @@ import {
   PenLine,
   ExternalLink,
   Eye,
+  EyeOff,
   File,
   FileAudio,
   FileVideo,
@@ -13,13 +14,16 @@ import {
   MoreHorizontal,
   Paperclip,
 } from 'lucide-react';
-import { lazy, Suspense, useState } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 
 import { ContextMenu, type MenuItem } from '../components/ContextMenu';
 import { api, isNative, resourceUrl } from '../lib/api';
+import { dialogs } from '../lib/dialogs';
+import { canOpen, openEncrypted, WrongPassphrase } from '../lib/enCrypt';
 import { formatBytes } from '../lib/syncProgress';
 import { message, useLibraryStore } from '../store/useLibraryStore';
 import { isPicture, PREVIEW_LABELS, previewKind } from './attachmentKind';
+import { sanitizeClip } from './clipSanitizer';
 import { ImageAttachment } from './ImageAttachment';
 import { chosenThumbnail } from '../types';
 import { readImageLayout, withImageLayout } from './imageLayout';
@@ -291,12 +295,89 @@ export function TodoView({ node, updateAttributes, editor }: NodeViewProps) {
   );
 }
 
+/**
+ * Text that Evernote encrypted. It is shown for as long as one looks: asked
+ * to, it is opened with its passphrase and shown in place of the mark that
+ * stands for it, and hidden again by its button or by leaving the note.
+ * Neither the passphrase nor what it opened is kept anywhere, and the note
+ * stays as it is, encrypted: this is a look at it, not a change to it.
+ */
 export function EncryptedBlockView({ node }: NodeViewProps) {
+  const hint = node.attrs.hint ? String(node.attrs.hint) : null;
+  const openable = canOpen(
+    node.attrs.cipher ? String(node.attrs.cipher) : null,
+    node.attrs.length ? String(node.attrs.length) : null,
+  );
+  /** What the text says, while it is shown. */
+  const [opened, setOpened] = useState<string | null>(null);
+  const shown = useRef<HTMLSpanElement>(null);
+
+  // It may hold anything a note may: it is rebuilt of elements known to be
+  // harmless, as a clipping is, and asks nothing of the web.
+  useEffect(() => {
+    if (opened === null || !shown.current) return;
+    shown.current.replaceChildren(sanitizeClip(opened, { resource: () => null, allowRemote: false }).content);
+  }, [opened]);
+
+  const show = async () => {
+    let wrong = false;
+    for (;;) {
+      const passphrase = await dialogs.prompt({
+        title: 'Show encrypted text',
+        message: (
+          <>
+            {wrong && <strong>That passphrase does not open this text. </strong>}
+            The text is shown until you hide it or leave the note. The note itself stays encrypted and is not
+            changed.{hint && <> Hint: {hint}</>}
+          </>
+        ),
+        label: 'Passphrase',
+        confirmLabel: 'Show',
+        emptyMessage: 'Enter the passphrase.',
+        secret: true,
+      });
+      if (passphrase === null) return;
+      try {
+        setOpened(await openEncrypted(String(node.attrs.payload ?? ''), passphrase));
+        return;
+      } catch (error) {
+        if (!(error instanceof WrongPassphrase)) {
+          useLibraryStore.setState({ error: message(error) });
+          return;
+        }
+        wrong = true;
+      }
+    }
+  };
+
+  if (opened !== null) {
+    return (
+      <NodeViewWrapper as="span" className="encrypted-block is-open" contentEditable={false}>
+        <span className="encrypted-head">
+          <LockKeyhole size={14} />
+          <span>Encrypted text, shown and not stored</span>
+          <button type="button" onClick={() => setOpened(null)}>
+            <EyeOff size={14} />
+            Hide
+          </button>
+        </span>
+        <span ref={shown} className="encrypted-text" />
+      </NodeViewWrapper>
+    );
+  }
   return (
     <NodeViewWrapper as="span" className="encrypted-block" contentEditable={false}>
       <LockKeyhole size={15} />
-      <span>Encrypted Evernote content</span>
-      {node.attrs.hint && <small>Hint: {String(node.attrs.hint)}</small>}
+      <span>Encrypted text</span>
+      {hint && <small>Hint: {hint}</small>}
+      {openable ? (
+        <button type="button" onClick={() => void show()}>
+          <Eye size={14} />
+          Show
+        </button>
+      ) : (
+        <small>in an older form that is not opened here</small>
+      )}
     </NodeViewWrapper>
   );
 }

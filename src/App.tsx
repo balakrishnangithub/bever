@@ -149,7 +149,7 @@ export function App() {
       getCurrentWindow().onCloseRequested(async (event) => {
         event.preventDefault();
         await Promise.race([
-          editorSession.flush().catch(() => undefined),
+          editorSession.settle(),
           new Promise((resolve) => window.setTimeout(resolve, CLOSE_SAVE_LIMIT_MS)),
         ]);
         await api.finishClose();

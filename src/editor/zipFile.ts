@@ -28,7 +28,7 @@ export interface ZipEntry {
 }
 
 /** Most bytes of one file that are unpacked: a file that claims more is refused. */
-export const LARGEST_FILE = 96 * 1024 * 1024;
+const LARGEST_FILE = 96 * 1024 * 1024;
 /** Most files listed: an archive with more is cut short there. */
 const MOST_FILES = 20_000;
 

@@ -1,6 +1,6 @@
 use std::{
     fs::{self, File},
-    io::{BufReader, BufWriter, Read, Write},
+    io::{BufWriter, Read, Write},
     path::{Path, PathBuf},
 };
 
@@ -44,13 +44,10 @@ impl Write for BlobWriter {
 }
 
 impl Library {
-    pub fn store_blob(&self, bytes: &[u8]) -> Result<StoredBlob> {
-        self.store_blob_reader(&mut BufReader::new(bytes))
-    }
-
-    pub fn store_blob_file(&self, path: impl AsRef<Path>) -> Result<StoredBlob> {
-        let mut reader = BufReader::new(File::open(path)?);
-        self.store_blob_reader(&mut reader)
+    /// Stores bytes that are at hand, for the tests.
+    #[cfg(test)]
+    pub(crate) fn store_blob(&self, bytes: &[u8]) -> Result<StoredBlob> {
+        self.store_blob_reader(&mut std::io::BufReader::new(bytes))
     }
 
     /// Streams bytes into the store and returns their hashes. Nothing is kept

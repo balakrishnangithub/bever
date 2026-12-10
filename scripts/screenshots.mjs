@@ -18,9 +18,12 @@ const server = await preview({ root, preview: { host: '127.0.0.1', port: 7102, s
 const browser = await chromium.launch({ channel: 'msedge', headless: true });
 const address = 'http://127.0.0.1:7102/?demoImages&demoSketch&demoAnnotated&demoClip';
 
-const open = async (viewport, deviceScaleFactor) => {
-  const page = await browser.newPage({ viewport, deviceScaleFactor });
-  await page.goto(address, { waitUntil: 'domcontentloaded' });
+// Notes that lead to each other, for the picture of them.
+const linked = 'http://127.0.0.1:7102/?demoLinked';
+
+const open = async (viewport, deviceScaleFactor, where = address, touch = false) => {
+  const page = await browser.newPage({ viewport, deviceScaleFactor, hasTouch: touch, isMobile: touch });
+  await page.goto(where, { waitUntil: 'domcontentloaded' });
   await page.locator('.loading-screen').waitFor({ state: 'detached', timeout: 90000 });
   return page;
 };
@@ -66,6 +69,21 @@ try {
   await desktop.screenshot({ path: join(readme, 'sketch.png') });
   await desktop.close();
 
+  // The notes that are joined by links, one of them chosen.
+  const picture = async (page, press) => {
+    await press(page.getByRole('button', { name: 'Linked notes', exact: true }));
+    await page.locator('.link-graph canvas').waitFor();
+    await page.locator('.graph-status').waitFor({ state: 'detached', timeout: 60000 });
+    await page.getByLabel('Find a linked note').fill('garden diary');
+    await press(page.locator('.graph-found button').first());
+    await page.locator('.graph-card').waitFor();
+    await settle(page);
+  };
+  const wide = await open({ width: 1360, height: 860 }, 1, linked);
+  await picture(wide, (locator) => locator.click());
+  await wide.screenshot({ path: join(readme, 'linked.png') });
+  await wide.close();
+
   // On a phone: the list, a note, and a search.
   const phone = await open({ width: 390, height: 780 }, 2);
   await settle(phone);
@@ -81,6 +99,11 @@ try {
   await settle(phone);
   await phone.screenshot({ path: join(listing, '3_search.png') });
   await phone.close();
+  const pocket = await open({ width: 390, height: 780 }, 2, linked, true);
+  await pocket.getByLabel('Open navigation').tap();
+  await picture(pocket, (locator) => locator.tap());
+  await pocket.screenshot({ path: join(listing, '4_linked.png') });
+  await pocket.close();
   console.log(`Screenshots written to ${readme} and ${listing}.`);
 } finally {
   await browser.close();

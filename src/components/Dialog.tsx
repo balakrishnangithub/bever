@@ -122,12 +122,10 @@ function PromptDialog({
     input.current?.select();
   }, []);
   const submit = () => {
-    const trimmed = value.trim();
-    const problem = trimmed
-      ? (options.validate?.(trimmed) ?? null)
-      : (options.emptyMessage ?? 'Enter a name.');
+    const given = options.secret ? value : value.trim();
+    const problem = given ? (options.validate?.(given) ?? null) : (options.emptyMessage ?? 'Enter a name.');
     if (problem) setError(problem);
-    else onResolve(trimmed);
+    else onResolve(given);
   };
   return (
     <Frame title={options.title} onCancel={() => onResolve(null)}>
@@ -142,6 +140,8 @@ function PromptDialog({
           {options.label}
           <input
             ref={input}
+            type={options.secret ? 'password' : 'text'}
+            autoComplete={options.secret ? 'off' : undefined}
             value={value}
             placeholder={options.placeholder}
             maxLength={255}

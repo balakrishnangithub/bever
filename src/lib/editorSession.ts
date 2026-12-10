@@ -27,6 +27,16 @@ export const editorSession = {
   async flush(): Promise<void> {
     await current?.flush();
   },
+  /**
+   * Saves the open editor's pending changes and goes on whether they could
+   * be saved or not: for what is about to happen anyway, as another note
+   * being opened or a notebook renamed. A save that failed is not lost
+   * sight of. The note says so where it says "Saved", and keeps what was
+   * typed to try again.
+   */
+  async settle(): Promise<void> {
+    await this.flush().catch(() => undefined);
+  },
   isDirty(): boolean {
     return current?.isDirty() ?? false;
   },

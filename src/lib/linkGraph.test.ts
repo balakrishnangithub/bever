@@ -11,9 +11,12 @@ import {
   radiusOf,
   shapeOf,
   shortTitle,
+  stepOf,
   zoomed,
   MAX_ZOOM,
   MIN_ZOOM,
+  STEP_NAMES,
+  STEPS,
 } from './linkGraph';
 
 const note = (id: string, title = id) => ({ id, title, notebookId: 'inbox' });
@@ -30,8 +33,9 @@ describe('the shape of a graph of links', () => {
     expect(shape.count).toBe(4);
     expect([...shape.edges]).toEqual([0, 1, 0, 2, 0, 3, 1, 2]);
     expect([...shape.degree]).toEqual([3, 2, 2, 1]);
-    // The note joined to most others comes first; among equals, the earlier.
-    expect([...shape.order]).toEqual([0, 1, 2, 3]);
+    // The note joined to most others comes first.
+    expect(shape.order[0]).toBe(0);
+    expect(shape.order[3]).toBe(3);
     const of = (at: number) =>
       [...shape.neighbours.subarray(shape.offsets[at], shape.offsets[at + 1])].sort();
     expect(of(0)).toEqual([1, 2, 3]);
@@ -106,36 +110,69 @@ describe('looking at the graph', () => {
     expect(noteAt(shape, positions, view, { x: 300 + off, y: 200 }, 14)).toBe(1);
   });
 
+  /** Room of 800 by 800, every note worth a name, each name 80 wide. */
+  const naming = { width: 800, height: 800, limit: 10, top: 10, worthOf: () => true, wideOf: () => 80 };
+
   it('names the notes with most links first, and no two over each other', () => {
-    const wide = () => 80;
-    // Far apart, all four are named, the hub first.
-    const apart = namedNotes(shape, positions, { k: 2, x: 400, y: 400 }, 800, 800, 10, wide);
-    expect(apart).toEqual([0, 1, 2, 3]);
+    // Far apart, all four are named, the hub first, and Beta, which two notes lead to, before Alpha.
+    expect(namedNotes(shape, positions, { k: 2, x: 400, y: 400 }, naming)).toEqual([0, 2, 1, 3]);
     // On top of each other there is room for one name: the hub's.
-    const close = namedNotes(shape, positions, { k: 0.01, x: 400, y: 400 }, 800, 800, 10, wide);
-    expect(close).toEqual([0]);
+    const afar = { k: 0.01, x: 400, y: 400 };
+    expect(namedNotes(shape, positions, afar, naming)).toEqual([0]);
     // A note that is asked for is named whatever else, and what is joined to it comes sooner.
-    expect(namedNotes(shape, positions, { k: 0.01, x: 400, y: 400 }, 800, 800, 10, wide, [3])).toEqual([3]);
-    expect(namedNotes(shape, positions, { k: 2, x: 400, y: 400 }, 800, 800, 2, wide, [3], [2])).toEqual([
-      3, 2,
-    ]);
+    expect(namedNotes(shape, positions, afar, { ...naming, first: [3] })).toEqual([3]);
+    const two = { ...naming, limit: 2, first: [3], sooner: [2] };
+    expect(namedNotes(shape, positions, { k: 2, x: 400, y: 400 }, two)).toEqual([3, 2]);
     // Room is kept where a name is written, which is under its note: two
     // notes side by side whose names are written far apart are both named.
     const beside = Float32Array.from([0, 0, 10, 0, 500, 500, 600, 600]);
     const sideBySide = { k: 1, x: 100, y: 100 };
-    expect(namedNotes(shape, beside, sideBySide, 400, 400, 10, wide)).toEqual([0]);
-    const lower = (at: number) => (at === 1 ? 60 : 0);
-    expect(namedNotes(shape, beside, sideBySide, 400, 400, 10, wide, [], [], lower)).toEqual([0, 1]);
+    const small = { ...naming, width: 400, height: 400 };
+    expect(namedNotes(shape, beside, sideBySide, small)).toEqual([0]);
+    const lowerOf = (at: number) => (at === 1 ? 60 : 0);
+    expect(namedNotes(shape, beside, sideBySide, { ...small, lowerOf })).toEqual([0, 1]);
     // A name of two lines, as the one with its notebook under it, keeps
     // the room of both: the name of a note just under it is not written there.
     const under = Float32Array.from([0, 0, 0, 20, 500, 500, 600, 600]);
-    expect(namedNotes(shape, under, sideBySide, 400, 400, 10, wide)).toEqual([0, 1]);
-    const twoLines = (at: number) => (at === 0 ? 27 : 14);
-    expect(namedNotes(shape, under, sideBySide, 400, 400, 10, wide, [0], [], undefined, twoLines)).toEqual([
-      0,
-    ]);
+    expect(namedNotes(shape, under, sideBySide, small)).toEqual([0, 1]);
+    const highOf = (at: number) => (at === 0 ? 27 : 14);
+    expect(namedNotes(shape, under, sideBySide, { ...small, first: [0], highOf })).toEqual([0]);
     // What is out of sight is not named.
-    expect(namedNotes(shape, positions, { k: 2, x: 4000, y: 4000 }, 800, 800, 10, wide)).toEqual([]);
+    expect(namedNotes(shape, positions, { k: 2, x: 4000, y: 4000 }, naming)).toEqual([]);
+  });
+
+  it('names from afar only the notes joined to most, and more of them the closer it is looked at', () => {
+    const view = { k: 2, x: 400, y: 400 };
+    // No note is large enough: the first two in sight are named, by how much they are joined to.
+    const few = { ...naming, top: 2, worthOf: () => false };
+    expect(namedNotes(shape, positions, view, few)).toEqual([0, 2]);
+    // The notes joined to two or more are large enough: Gamma, joined to one, is not named.
+    const larger = { ...naming, top: 1, worthOf: (at: number) => shape.degree[at]! >= 2 };
+    expect(namedNotes(shape, positions, view, larger)).toEqual([0, 2, 1]);
+    // The first few are counted among the notes in sight: with the hub out of it, the next is named.
+    const withoutHub = { k: 2, x: 400 - 2000, y: 400 };
+    const moved = Float32Array.from([-900, 0, 1000, 0, 1000, 100, 1100, -100]);
+    expect(namedNotes(shape, moved, withoutHub, { ...naming, top: 1, worthOf: () => false })).toEqual([2]);
+    // A note asked for, and what it is joined to, are named however small.
+    expect(namedNotes(shape, positions, view, { ...few, top: 0, first: [3], sooner: [0] })).toEqual([3, 0]);
+  });
+
+  it('puts first the note joined to most, and among equals the one more notes lead to', () => {
+    // Alpha and Beta are each joined to two notes; two lead to Beta and one to Alpha.
+    expect([...shape.into]).toEqual([1, 1, 2, 1]);
+    expect([...shape.order]).toEqual([0, 2, 1, 3]);
+    // Among notes alike in both, by title.
+    const alike = shapeOf({
+      notes: [note('1', 'Zebra'), note('2', 'Apple'), note('3', 'Mango')],
+      links: [0, 1, 1, 2, 2, 0],
+    });
+    expect([...alike.order]).toEqual([1, 2, 0]);
+  });
+
+  it('sorts the notes into steps of how many they are joined to, each twice the one before', () => {
+    expect([1, 2, 3, 4, 7, 8, 15, 16, 1000].map(stepOf)).toEqual([0, 1, 1, 2, 2, 3, 3, 4, 4]);
+    expect(STEP_NAMES).toHaveLength(STEPS);
+    expect(shape.steps.map((notes) => [...notes])).toEqual([[3], [0, 1, 2], [], [], []]);
   });
 
   it('finds notes by the words of their titles, the most joined first', () => {

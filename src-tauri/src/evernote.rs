@@ -101,7 +101,7 @@ pub(crate) async fn evernote_local_overview(app: AppHandle) -> Result<Vec<LocalO
         };
         find_accounts(&directory)
             .iter()
-            .map(|account| account.overview())
+            .map(bever_core::evernote_local::EvernoteAccount::overview)
             .collect()
     })
     .await

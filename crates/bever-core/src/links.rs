@@ -155,36 +155,37 @@ impl Library {
             })?
             .collect::<std::result::Result<Vec<_>, _>>()?;
 
-        // The title and the notebook are at the beginning of a note's row,
-        // before its text. A note in the trash, or one that is gone, has none.
-        let mut about = connection.prepare("SELECT title, notebook_id FROM notes WHERE id = ?1")?;
-        let mut known: HashMap<String, Option<(String, String)>> = HashMap::new();
-        for id in pairs.iter().flat_map(|(from, to)| [from, to]) {
-            if known.contains_key(id) {
-                continue;
-            }
-            let found = if trashed.contains(id) {
-                None
-            } else {
-                about
-                    .query_row([id], |row| Ok((row.get(0)?, row.get(1)?)))
-                    .optional()?
-            };
-            known.insert(id.clone(), found);
-        }
+        // What each linked note is called and where it is kept, asked in one
+        // go: each is found by its identifier, and the title and the
+        // notebook are at the beginning of its row, before its text. A note
+        // in the trash, or one that is gone, is not among them.
+        let known = connection
+            .prepare(
+                "SELECT l.id, n.title, n.notebook_id
+                   FROM (SELECT from_id AS id FROM note_links UNION SELECT to_id FROM note_links) l
+                   JOIN notes n ON n.id = l.id",
+            )?
+            .query_map([], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    (row.get::<_, String>(1)?, row.get::<_, String>(2)?),
+                ))
+            })?
+            .filter(|row| !matches!(row, Ok((id, _)) if trashed.contains(id)))
+            .collect::<std::result::Result<HashMap<_, _>, _>>()?;
         // A note is in the graph for a link whose other end is there too.
         let mut notes: Vec<LinkedNote> = Vec::new();
         let mut places: HashMap<&str, u32> = HashMap::new();
         let mut links = Vec::with_capacity(pairs.len() * 2);
         for (from, to) in &pairs {
-            if known[from].is_none() || known[to].is_none() {
+            if !known.contains_key(from) || !known.contains_key(to) {
                 continue;
             }
             for id in [from, to] {
                 let next = notes.len() as u32;
                 let at = *places.entry(id.as_str()).or_insert(next);
                 if at == next {
-                    let (title, notebook_id) = known[id].clone().unwrap_or_default();
+                    let (title, notebook_id) = known[id].clone();
                     notes.push(LinkedNote {
                         id: id.clone(),
                         title,

@@ -35,7 +35,7 @@ import { holdsLayout } from './clipSanitizer';
 import { NoteFindExtension } from './noteFind';
 import { WebClipView } from './WebClipView';
 
-export const FontSize = Extension.create({
+const FontSize = Extension.create({
   name: 'fontSize',
   addGlobalAttributes() {
     return [
@@ -146,9 +146,12 @@ const hasStyle = (element: HTMLElement, pattern: RegExp) => pattern.test(element
 
 /**
  * Evernote writes a highlight as a styled span,
- * `<span style="--en-highlight:yellow;background-color: #ffef9e;">`.
- * Only spans carrying that marker count: web clippings are full of spans
- * with ordinary background colours that are not highlights.
+ * `<span style="--en-highlight:yellow;background-color: #ffef9e;">`, and
+ * wrote it before 2020 as
+ * `<span style="background-color: rgb(255, 250, 165);-evernote-highlight:true;">`,
+ * which notes of those years still have. Only spans carrying one of the two
+ * markers count: web clippings are full of spans with ordinary background
+ * colours that are not highlights.
  */
 const EvernoteHighlight = Highlight.extend({
   parseHTML() {
@@ -158,7 +161,8 @@ const EvernoteHighlight = Highlight.extend({
         tag: 'span',
         // The same span may also carry a text colour or font, read by other marks.
         consuming: false,
-        getAttrs: (element) => (hasStyle(element, /--en-highlight\s*:/) ? null : false),
+        getAttrs: (element) =>
+          hasStyle(element, /(^|[;\s])(--en-highlight|-evernote-highlight)\s*:/) ? null : false,
       },
     ];
   },
@@ -208,7 +212,7 @@ const widthAware = {
   },
 };
 
-export const EnMedia = Node.create({
+const EnMedia = Node.create({
   name: 'enMedia',
   inline: true,
   group: 'inline',
@@ -248,7 +252,7 @@ export const EnMedia = Node.create({
   },
 });
 
-export const EnTodo = Node.create({
+const EnTodo = Node.create({
   name: 'enTodo',
   inline: true,
   group: 'inline',
@@ -272,7 +276,7 @@ export const EnTodo = Node.create({
   },
 });
 
-export const EnCrypt = Node.create({
+const EnCrypt = Node.create({
   name: 'enCrypt',
   inline: true,
   group: 'inline',
@@ -377,7 +381,7 @@ function clipElement(html: string): Element | null {
  * so the clipping is one indivisible block that carries its markup verbatim
  * and writes it back unchanged. `WebClipView` draws it.
  */
-export const WebClip = Node.create({
+const WebClip = Node.create({
   name: 'webClip',
   group: 'block',
   atom: true,

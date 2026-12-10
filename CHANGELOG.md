@@ -1,5 +1,50 @@
 # Changelog
 
+## 1.10.0 — 2026-12-10
+
+Text that Evernote encrypted can be read in its note with its passphrase. The picture of linked notes is coloured by how much each note is joined to, names the notes joined to most first, and has a switch for the names. The bar to find by in a note is at the top of the note. And every note of a library imported from Evernote was held against what Evernote wrote of it, which found four ways in which text lost its look: all four are put right, for notes that are already imported as well.
+
+### Added
+
+- **Text that Evernote encrypted can be read.** A note showed such text as a mark that said it was encrypted, and that was all. The mark now has **Show**: the passphrase is asked for, with the hint Evernote kept, and the text is shown in its place in the note until it is hidden again or the note is left. A passphrase that is not the right one is said to be so. Neither the passphrase nor the text is kept anywhere, and the note stays as it is, encrypted: it is not stored anew, its date does not move, and nothing of it is sent to a storage. It is the encryption Evernote has used since 2014 (AES with a key of 128 bits); text in the older form is kept as before and said to be one that is not opened.
+- **A switch for the names in the picture of linked notes**, beside the buttons that size it, remembered on the device. With the names off, the note that is chosen or pointed at still has its name.
+- **A key to the picture's colours**, in its corner.
+
+### Changed
+
+- **A note joined to more notes is deeper in colour, as well as larger.** The notes of the picture were all one colour. They are now in five steps of one hue, by how many notes each is joined to: one, two or three, four to seven, eight to fifteen, more; on a dark screen brighter the more. A note that much leads to or from is seen to be one before anything is read. The colours are told from the ground they are on as WCAG asks of what is not text, on a light screen and on a dark one. The drawing is no slower for it: a fill for each step where there was one.
+- **From afar, the names are those of the notes joined to most.** The picture named as many notes as had room, the ones with most links first; where there was room, a note with one link was named beside one with twenty, and from afar the names said little. A note is now named only if it is among the first few in sight by how much it is joined to (sixteen in a wide window, eight on a telephone) or is drawn large enough, which a note with more links is sooner. Looking closer brings the names of the rest, the larger notes before the smaller. Among notes joined to as many, the one more notes lead to comes first.
+- **The bar to find by in a note is at the top of the note and stays there.** It lay in the text, a little below the note's first line, over what was written there, and moved away with the note when the note was moved. It is now under the note's buttons, at the right, out of the text, in a note that is written in and in one that is read only, and the note moves under it.
+
+### Fixed
+
+Every note of a library of 4,836 that was imported from Evernote was held against what Evernote itself wrote of it: for each letter, how it looks as the note's own markup lays it out and as Bever draws it, and how many pictures, files, tables and boxes to tick there are on each side (`scripts/audit-rendering.mjs`). The letters are all drawn; four ways in which they were not drawn as they are in Evernote were found and are put right:
+
+- **Highlights made before 2020 are highlights again.** Evernote marked a highlight differently then (`-evernote-highlight`), and notes of those years still have it so. Bever kept the mark and did not draw it: the text was there, without its colour behind it. 319 notes of that library have such highlights.
+- **Text keeps the font, the size and the colour that the block it is in gives it.** Evernote writes a look on the letters; what was pasted from elsewhere often has it on the block around them: a piece of code copied from an editor is one block that names a font of one width and a size. Bever read a look from the letters only, and showed such text in the note's own font, size and colour. It now reads it from the block as well, and so also bold, slanted and underlined. A dark grey or black that a page names for its ordinary text is left to the note's own ink, which looks the same on a light screen and can be read on a dark one. Fixed-width text was shown in the note's font in 121 notes and is in 31; a size was not shown in 320 and is not in 149, most of them blocks of code, which Evernote draws smaller by a rule of its own.
+- **`font` elements are read.** Pages written before styles were name a colour, a font and a size in a `font` element, and what was pasted from them still does; 212 notes have them. They were shown as plain text.
+- **Text is centred, or set to the right, when the table, the cell or the block around it says so**, by a style, by `align`, or by `center`, and not only when its own line does. Centring was lost in 57 notes, of 12,500 letters, and is in 39, of 2,500.
+
+Opening a note stores nothing, with these as before: all 4,836 notes were opened four times over by the comparison, and none was stored anew or given another date.
+
+What is still not drawn as Evernote draws it, in that library, and is left as it is for now:
+
+- Text set in from the left by a block around it, not by its own line: 43 notes.
+- A colour behind a whole block, and behind a cell of a table: 60 and 29 notes. On a dark screen such a ground would leave the note's light text unreadable, and it is not drawn until that is answered.
+- Code pasted with its colours in a `pre` is a block of code, in one colour: about a hundred notes.
+- A list inside a list that was pasted from a web page with its own markup around the items is one list: 16 notes.
+- A colour behind letters that is no highlight of Evernote's: 87 notes.
+- Pictures that live on the web are shown on request, not at once: that is meant, since asking for them tells their server when the note was opened.
+
+Not compared: how Evernote's own window draws a note. What Evernote draws by a rule of its own and not by a style in the note (the size of a heading, the ground of a block of code) is therefore not held against Bever here.
+
+- Nothing a person sees, but the code was gone through for what is reported to go wrong in code written with an AI, and what was found is put right: five functions nothing called are removed, three pieces of code that stood twice are one each, a failure that was dropped in twenty-one places is accounted for in each, and the list of storages in Settings shows the answer that was asked for last. What was measured, and how to measure it again, is in [Reviews](docs/reviews.md#code-quality).
+- The README said that every device must run the same version, which has not been so since 1.0.0; described the sign-in to pCloud as it is for someone who builds Bever, not for someone who uses it; and said that the Android build is not run on a device. All three are put right, and its pictures are taken again, with one of the picture of linked notes.
+
+### Compatibility
+
+Nothing changes in a library or in the folder of a storage.
+
 ## 1.9.0 — 2026-12-10
 
 The notes that are joined by links can be seen as a picture, drawn for as many of them as a library has. A list of notes can be narrowed to more kinds of what the notes have in them: links to notes, links to the web, and the kinds of attached file by name. And three things that were asked for after 1.8.3: a link to a note is told from a link to the web, the tags in the heading of a list are joined by a word that is not taken for part of a name, and a heading stays a heading however much it names.

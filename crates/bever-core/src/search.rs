@@ -2177,7 +2177,7 @@ mod tests {
         let filed = library.create_note(Some(&orchard)).unwrap();
         library
             .save_note(&SaveNote {
-                id: filed.id.clone(),
+                id: filed.id,
                 notebook_id: orchard.clone(),
                 title: "In the notebook".into(),
                 content_html: "<p>Nothing</p>".into(),

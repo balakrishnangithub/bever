@@ -44,7 +44,7 @@ use std::{
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine};
 use chrono::DateTime;
 use regex::Regex;
-use rusqlite::{Connection, OpenFlags, OptionalExtension};
+use rusqlite::{Connection, OpenFlags};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
@@ -228,7 +228,7 @@ fn folders(path: &Path) -> Vec<PathBuf> {
     fs::read_dir(path)
         .map(|entries| {
             entries
-                .filter_map(|entry| entry.ok())
+                .filter_map(std::result::Result::ok)
                 .map(|entry| entry.path())
                 .filter(|path| path.is_dir())
                 .collect()
@@ -254,7 +254,7 @@ pub fn find_accounts(data_dir: &Path) -> Vec<EvernoteAccount> {
         let Ok(entries) = fs::read_dir(&site) else {
             continue;
         };
-        for entry in entries.filter_map(|entry| entry.ok()) {
+        for entry in entries.filter_map(std::result::Result::ok) {
             let name = entry.file_name().to_string_lossy().into_owned();
             let user = name
                 .strip_prefix("UDB-User")
@@ -355,18 +355,7 @@ impl EvernoteAccount {
     pub fn overview(&self) -> Result<LocalOverview> {
         let connection = self.open()?;
         let mut notebooks = Vec::new();
-        let mut statement = connection.prepare(
-            "SELECT id, label, personal_Stack_id FROM Nodes_Notebook ORDER BY label COLLATE NOCASE",
-        )?;
-        let rows = statement.query_map([], |row| {
-            Ok((
-                row.get::<_, String>(0)?,
-                row.get::<_, Option<String>>(1)?,
-                row.get::<_, Option<String>>(2)?,
-            ))
-        })?;
-        for row in rows {
-            let (id, name, stack) = row?;
+        for (id, name, stack) in notebook_rows(&connection)? {
             let mut notebook = LocalNotebook {
                 id,
                 name: name.unwrap_or_default(),
@@ -1113,6 +1102,20 @@ pub fn note_markup(document: &YDoc) -> Option<String> {
 
 // --- Importing -------------------------------------------------------------
 
+/// A notebook as Evernote's database has it: its identifier, its name and
+/// the stack it is in.
+type NotebookRow = (String, Option<String>, Option<String>);
+
+/// The notebooks in Evernote's database, by name.
+fn notebook_rows(connection: &Connection) -> Result<Vec<NotebookRow>> {
+    Ok(connection
+        .prepare(
+            "SELECT id, label, personal_Stack_id FROM Nodes_Notebook ORDER BY label COLLATE NOCASE",
+        )?
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
+        .collect::<std::result::Result<Vec<_>, _>>()?)
+}
+
 /// Imports the notebooks named by `notebook_ids` (all of them when `None`)
 /// into `library`, each into a notebook of its own name, in the stack it is
 /// in. `cancel` is checked between notes.
@@ -1135,18 +1138,7 @@ pub fn import_local(
     let mut notebooks: Vec<(String, String, Option<String>)> = Vec::new();
     let mut notebooks_in_all = 0;
     {
-        let mut statement = connection.prepare(
-            "SELECT id, label, personal_Stack_id FROM Nodes_Notebook ORDER BY label COLLATE NOCASE",
-        )?;
-        let rows = statement.query_map([], |row| {
-            Ok((
-                row.get::<_, String>(0)?,
-                row.get::<_, Option<String>>(1)?,
-                row.get::<_, Option<String>>(2)?,
-            ))
-        })?;
-        for row in rows {
-            let (id, name, stack) = row?;
+        for (id, name, stack) in notebook_rows(&connection)? {
             notebooks_in_all += 1;
             if notebook_ids.is_none_or(|wanted| wanted.contains(&id)) {
                 notebooks.push((
@@ -1366,22 +1358,6 @@ pub fn import_local(
     state.phase = "complete".into();
     progress(state);
     Ok(report)
-}
-
-/// Whether the application's database exists and has notebooks: a quick
-/// answer for a button that offers the import.
-pub fn has_notebooks(account: &EvernoteAccount) -> bool {
-    account
-        .open()
-        .and_then(|connection| {
-            Ok(connection
-                .query_row("SELECT 1 FROM Nodes_Notebook LIMIT 1", [], |row| {
-                    row.get::<_, i64>(0)
-                })
-                .optional()?
-                .is_some())
-        })
-        .unwrap_or(false)
 }
 
 #[cfg(test)]

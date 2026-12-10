@@ -997,10 +997,7 @@ mod tests {
             Some(courses.id.as_str())
         );
         assert_eq!(library.get_note(&note).unwrap().tags, ["Lesson 1"]);
-        assert_eq!(
-            tombstones(&library),
-            [("tag".to_owned(), algebra.id.clone())]
-        );
+        assert_eq!(tombstones(&library), [("tag".to_owned(), algebra.id)]);
         library.delete_tag(&courses.id).unwrap();
         assert_eq!(tag_named(&library, "Lesson 1").parent_id, None);
         assert_eq!(tag_named(&library, "Lesson 1").id, lesson.id);

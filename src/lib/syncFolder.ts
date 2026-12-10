@@ -5,7 +5,7 @@
  */
 export const TOP = '/';
 /** The name a library's folder has unless another is given. */
-export const DEFAULT_NAME = 'Bever';
+const DEFAULT_NAME = 'Bever';
 /** Where every library was kept before a folder could be chosen. */
 export const DEFAULT_FOLDER = `/${DEFAULT_NAME}`;
 

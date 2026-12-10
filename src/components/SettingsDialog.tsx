@@ -11,7 +11,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 import { api, isAndroid, isNative } from '../lib/api';
 import { useModalFocus } from '../lib/useModalFocus';
@@ -76,14 +76,19 @@ export function SettingsDialog({
   const [runsOpen, setRunsOpen] = useState<boolean | null>(null);
   const latestRun = runs[0] ? describeRun(runs[0], syncRunning) : null;
 
+  // The storages are asked for from more than one place. The answer that
+  // is shown is the one asked for last, whichever arrives last.
+  const storagesAsked = useRef(0);
   useEffect(() => {
+    const mine = ++storagesAsked.current;
     void useSyncStore.getState().refresh();
     void Promise.all([api.storages(), api.pcloudStatus()])
       .then(([found, status]) => {
-        setStorages(found);
+        if (mine === storagesAsked.current) setStorages(found);
         setPcloud(status);
       })
       .catch((error: unknown) => {
+        if (mine !== storagesAsked.current) return;
         setStorages([]);
         setNotice({ text: message(error), error: true });
       });
@@ -94,9 +99,13 @@ export function SettingsDialog({
   const running = syncStatus?.running;
   useEffect(() => {
     if (runId === undefined || running) return;
+    const mine = ++storagesAsked.current;
     void api
       .storages()
-      .then(setStorages)
+      .then((found) => {
+        if (mine === storagesAsked.current) setStorages(found);
+      })
+      // Only when each was last synchronized with is brought up to date here.
       .catch(() => undefined);
   }, [runId, running]);
 
@@ -118,6 +127,7 @@ export function SettingsDialog({
             const added = found.find((storage) => storage.service === 'pcloud');
             if (added?.connected && !added.folder) setFolderFor(added.id);
           })
+          // The sign-in is done either way; the list shows it when it is next asked for.
           .catch(() => undefined);
       }),
       listen<string>('bever:pcloud-error', (event) => {
