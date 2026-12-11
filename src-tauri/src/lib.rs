@@ -536,6 +536,7 @@ pub fn run() {
             files::export_notes,
             files::save_attachment,
             files::open_attachment,
+            files::share_attachment,
             files::open_external_url,
             ocr_worker::ocr_status,
             sync_now,

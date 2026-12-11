@@ -526,14 +526,7 @@ pub(crate) fn purge_opened_attachments(app: &AppHandle) {
 pub(crate) async fn open_attachment(app: AppHandle, resource_id: String) -> Result<(), String> {
     blocking(&app, move |app, state| {
         let resource = state.library.resource(&resource_id)?;
-        let directory = opened_attachments_dir(app)?.join(&resource.id);
-        std::fs::create_dir_all(&directory)?;
-        let destination = directory.join(attachment_file_name(&resource));
-        copy_blob(
-            &mut state.library.open_blob(&resource.sha256)?,
-            &destination,
-        )?;
-        let path = destination.to_string_lossy().into_owned();
+        let path = handed_copy(app, state, &resource)?;
         #[cfg(target_os = "android")]
         return state.platform.open_file(&path, &resource.mime);
         #[cfg(not(target_os = "android"))]
@@ -542,6 +535,45 @@ pub(crate) async fn open_attachment(app: AppHandle, resource_id: String) -> Resu
             .map_err(|error| BeverError::Invalid(format!("cannot open the attachment: {error}")))
     })
     .await
+}
+
+/// Offers an attachment to other applications in the system's sheet for
+/// sharing, which Android has and a computer has not: there it is saved or
+/// opened. Like opening, it hands on a copy under the attachment's own name.
+#[tauri::command]
+pub(crate) async fn share_attachment(app: AppHandle, resource_id: String) -> Result<(), String> {
+    blocking(&app, move |app, state| {
+        let resource = state.library.resource(&resource_id)?;
+        #[cfg(target_os = "android")]
+        return state
+            .platform
+            .share_file(&handed_copy(app, state, &resource)?, &resource.mime);
+        #[cfg(not(target_os = "android"))]
+        {
+            let _ = (app, resource);
+            Err(BeverError::Invalid(
+                "attachments are shared on Android; here they are saved or opened".into(),
+            ))
+        }
+    })
+    .await
+}
+
+/// The copy of an attachment that another application is given: in the
+/// cache, in a folder of its own, under the attachment's own file name.
+fn handed_copy(
+    app: &AppHandle,
+    state: &crate::AppState,
+    resource: &Resource,
+) -> BeverResult<String> {
+    let directory = opened_attachments_dir(app)?.join(&resource.id);
+    std::fs::create_dir_all(&directory)?;
+    let destination = directory.join(attachment_file_name(resource));
+    copy_blob(
+        &mut state.library.open_blob(&resource.sha256)?,
+        &destination,
+    )?;
+    Ok(destination.to_string_lossy().into_owned())
 }
 
 fn copy_blob(source: &mut impl Read, destination: &Path) -> BeverResult<()> {

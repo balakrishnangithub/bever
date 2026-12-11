@@ -384,6 +384,8 @@ try {
   await expect(page.getByRole('menu')).toBeVisible();
   await expect(page.getByRole('menuitem', { name: 'Open with system app' })).toBeDisabled();
   await expect(page.getByRole('menuitem', { name: 'Save as…' })).toBeDisabled();
+  // Sharing is Android's; a computer is not offered it.
+  await expect(page.getByRole('menuitem', { name: 'Share…' })).toHaveCount(0);
   await checkFullyInViewport(page, page.getByRole('menu'));
   await page.keyboard.press('Escape');
   await expect(page.getByRole('menu')).toHaveCount(0);
@@ -4160,6 +4162,91 @@ try {
       .evaluate((element) => element.getBoundingClientRect().bottom);
     expect((await tablet.locator('.search-wrap').boundingBox()).y).toBeGreaterThanOrEqual(headerEnd - 1);
     await tablet.screenshot({ path: 'test-results/bever-phone-longest-heading.png' });
+    await context.close();
+  }
+
+  // Beside the notes, the heading of a section stays at the top of the list
+  // while what is under it is gone through, and folds it from there with the
+  // section still in sight. A long name goes on in the next line with a
+  // mouse as it does under a finger.
+  for (const [name, options] of [
+    ['a window with a mouse', { viewport: { width: 1360, height: 560 } }],
+    ['a telephone', { viewport: { width: 384, height: 640 }, hasTouch: true, isMobile: true }],
+  ]) {
+    const context = await browser.newContext(options);
+    const side = await context.newPage();
+    const press = (locator) => (options.hasTouch ? locator.tap() : locator.click());
+    await side.goto('http://127.0.0.1:7100', { waitUntil: 'domcontentloaded' });
+    await side.locator('.loading-screen').waitFor({ state: 'detached', timeout: 90000 });
+    const drawer = async () => {
+      if (!options.hasTouch) return;
+      if (!(await side.locator('.sidebar').evaluate((element) => element.classList.contains('is-open')))) {
+        await press(side.getByLabel('Open navigation'));
+      }
+    };
+    const long = 'Create a Large Language Model from Scratch with Python';
+    await drawer();
+    await press(side.getByLabel('New notebook'));
+    await side.locator('.modal input').fill(long);
+    await side.locator('.modal input').press('Enter');
+    await expect(side.locator('.modal')).toHaveCount(0);
+    await drawer();
+    const written = await side
+      .locator('.sidebar .notebook-row .tree-row', { hasText: long })
+      .locator('span')
+      .first()
+      .evaluate((element) => {
+        const range = document.createRange();
+        range.selectNodeContents(element);
+        return {
+          tall: range.getBoundingClientRect().height / parseFloat(getComputedStyle(element).fontSize),
+          cut: element.scrollWidth - element.clientWidth,
+        };
+      });
+    expect(written.cut, `a long name is whole beside the notes in ${name}`).toBeLessThanOrEqual(1);
+    expect(written.tall, `and takes more than one line in ${name}`).toBeGreaterThan(2);
+    const list = side.locator('.sidebar-scroll');
+    // Where the heading of a section is, counted from the top of the list.
+    const heading = (title) =>
+      list.evaluate((element, which) => {
+        const found = [...element.querySelectorAll('.section-heading')].find((entry) =>
+          entry.textContent.includes(which),
+        );
+        const box = found.getBoundingClientRect();
+        const frame = element.getBoundingClientRect();
+        return { top: box.top - frame.top, below: frame.bottom - box.bottom };
+      }, title);
+    const into = (title, by) =>
+      list.evaluate(
+        (element, [which, more]) => {
+          const found = [...element.querySelectorAll('.section-heading')].find((entry) =>
+            entry.textContent.includes(which),
+          );
+          element.scrollTop = found.closest('.sidebar-section').offsetTop - element.offsetTop + more;
+        },
+        [title, by],
+      );
+    expect((await heading('Notebooks')).top, 'the notebooks begin below the top of the list').toBeGreaterThan(
+      20,
+    );
+    await into('Notebooks', 90);
+    await expect
+      .poll(async () => Math.abs((await heading('Notebooks')).top), {
+        message: `the heading of the notebooks is held at the top in ${name}`,
+      })
+      .toBeLessThanOrEqual(1);
+    expect(await list.evaluate((element) => element.scrollTop)).toBeGreaterThan(60);
+    await side.screenshot({
+      path: `test-results/bever-side-held-${options.hasTouch ? 'phone' : 'wide'}.png`,
+    });
+    // Folded from there, the section is still in sight, and can be unfolded.
+    await press(side.getByLabel('Collapse Notebooks'));
+    await expect(side.getByLabel('Expand Notebooks')).toBeVisible();
+    const folded = await heading('Notebooks');
+    expect(folded.top, `the folded section is not above the list in ${name}`).toBeGreaterThanOrEqual(0);
+    expect(folded.below, `nor below it in ${name}`).toBeGreaterThanOrEqual(0);
+    await press(side.getByLabel('Expand Notebooks'));
+    await expect(side.getByLabel('Collapse Notebooks')).toBeVisible();
     await context.close();
   }
 

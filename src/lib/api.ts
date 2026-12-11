@@ -121,6 +121,8 @@ export interface BeverApi {
   /** Resolves to false when the save dialog was cancelled. */
   saveAttachment: (resourceId: string) => Promise<boolean>;
   openAttachment: (resourceId: string) => Promise<void>;
+  /** Android's sheet for sharing; a computer has none, and is not offered it. */
+  shareAttachment: (resourceId: string) => Promise<void>;
   openExternalUrl: (url: string) => Promise<void>;
   ocrStatus: () => Promise<OcrStatus>;
   /** Tells the native side that unsaved work is stored and the window may close. */
@@ -243,6 +245,7 @@ const tauriApi: BeverApi = {
   exportNotes: (scope, suggestedName) => invoke('export_notes', { scope, suggestedName }),
   saveAttachment: (resourceId) => invoke('save_attachment', { resourceId }),
   openAttachment: (resourceId) => invoke('open_attachment', { resourceId }),
+  shareAttachment: (resourceId) => invoke('share_attachment', { resourceId }),
   openExternalUrl: (url) => invoke('open_external_url', { url }),
   ocrStatus: () => invoke('ocr_status'),
   finishClose: () => invoke('finish_close'),

@@ -2,6 +2,7 @@ package io.github.balakrishnangithub.bever
 
 import android.app.Activity
 import android.content.ActivityNotFoundException
+import android.content.ClipData
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -157,24 +158,55 @@ class SyncPlugin(private val activity: Activity) : Plugin(activity) {
   @Command
   fun openFile(invoke: Invoke) {
     val args = invoke.parseArgs(OpenFileArgs::class.java)
+    handOver(invoke, args, "No installed application can open this file", "Cannot open the file") { uri, mime ->
+      Intent(Intent.ACTION_VIEW).apply { setDataAndType(uri, mime) }
+    }
+  }
+
+  /**
+   * Offers a file from this application's cache to the applications that
+   * take what is sent to them: a messenger, mail, a cloud, a printer. It is
+   * Android's own sheet for sharing; the file is read through the same
+   * one-time grant as when it is opened.
+   */
+  @Command
+  fun shareFile(invoke: Invoke) {
+    val args = invoke.parseArgs(OpenFileArgs::class.java)
+    handOver(invoke, args, "No installed application takes this file", "Cannot share the file") { uri, mime ->
+      Intent(Intent.ACTION_SEND).apply {
+        type = mime
+        putExtra(Intent.EXTRA_STREAM, uri)
+        // The sheet shows the file by this, and the grant goes with it.
+        clipData = ClipData.newRawUri(File(args.path).name, uri)
+      }
+    }
+  }
+
+  /** Hands a file of the cache, and no other, to what the intent names. */
+  private fun handOver(
+    invoke: Invoke,
+    args: OpenFileArgs,
+    nobody: String,
+    failed: String,
+    intent: (Uri, String) -> Intent,
+  ) {
     try {
       val file = File(args.path)
       val cache = activity.cacheDir.canonicalFile
       if (!file.canonicalFile.startsWith(cache)) {
-        invoke.reject("Only files in the application cache can be opened")
+        invoke.reject("Only files in the application cache can be handed on")
         return
       }
       val uri = FileProvider.getUriForFile(activity, "${activity.packageName}.fileprovider", file)
-      val view = Intent(Intent.ACTION_VIEW).apply {
-        setDataAndType(uri, args.mime.ifBlank { "*/*" })
+      val handed = intent(uri, args.mime.ifBlank { "*/*" }).apply {
         addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
       }
-      activity.startActivity(Intent.createChooser(view, file.name))
+      activity.startActivity(Intent.createChooser(handed, file.name))
       invoke.resolve()
     } catch (_: ActivityNotFoundException) {
-      invoke.reject("No installed application can open this file")
+      invoke.reject(nobody)
     } catch (error: Exception) {
-      invoke.reject(error.message ?: "Cannot open the file")
+      invoke.reject(error.message ?: failed)
     }
   }
 }

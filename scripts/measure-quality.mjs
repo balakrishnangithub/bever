@@ -159,7 +159,7 @@ section('errors', () => {
     paths.reduce((sum, path) => sum + (shipped(path).match(pattern) ?? []).length, 0);
   const shippedTs = ts.filter((p) => !isTest(p));
   console.log(
-    `interface: catch with nothing in it but a comment or nothing: ${count(shippedTs, /catch\s*(\([^)]*\))?\s*\{\s*(\/\/[^\n]*\s*)*\}/g)}; .catch(() => undefined): ${count(shippedTs, /\.catch\(\(\) => (undefined|\{\})\)/g)}; any: ${count(shippedTs, /: any\b|as any\b|<any>/g)}; "!" assertions: ${count(shippedTs, /[\w\])]!(\.|\[|;|,|\))/g)}; "as unknown as": ${count(shippedTs, /as unknown as/g)}; eslint-disable: ${count(shippedTs, /eslint-disable/g)}; @ts-: ${count(shippedTs, /@ts-(ignore|expect-error|nocheck)/g)}`,
+    `interface: catch with nothing in it but a comment or nothing: ${count(shippedTs, /catch\s*(\([^)]*\))?\s*\{\s*(\/\/[^\n]*\n\s*)*\}/g)}; .catch(() => undefined): ${count(shippedTs, /\.catch\(\(\) => (undefined|\{\})\)/g)}; any: ${count(shippedTs, /: any\b|as any\b|<any>/g)}; "!" assertions: ${count(shippedTs, /[\w\])]!(\.|\[|;|,|\))/g)}; "as unknown as": ${count(shippedTs, /as unknown as/g)}; eslint-disable: ${count(shippedTs, /eslint-disable/g)}; @ts-: ${count(shippedTs, /@ts-(ignore|expect-error|nocheck)/g)}`,
   );
   console.log(
     `rust (without tests): unwrap(): ${count(rust, /\.unwrap\(\)/g)}; expect(: ${count(rust, /\.expect\(/g)}; let _ =: ${count(rust, /let _ = /g)}; .ok();: ${count(rust, /\.ok\(\);/g)}; unwrap_or_default: ${count(rust, /unwrap_or_default\(\)/g)}; panic!/unreachable!/todo!: ${count(rust, /\b(panic|unreachable|todo|unimplemented)!\(/g)}; unsafe: ${count(rust, /\bunsafe\b/g)}; allow(: ${count(rust, /#\[allow\(/g)}; clone(): ${count(rust, /\.clone\(\)/g)}`,

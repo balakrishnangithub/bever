@@ -20,7 +20,7 @@ import {
   Waypoints,
   X,
 } from 'lucide-react';
-import { useMemo, useState, type MouseEvent, type ReactNode } from 'react';
+import { useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'react';
 
 import { isNative } from '../lib/api';
 import { importPercent } from '../lib/importProgress';
@@ -120,6 +120,22 @@ export function Sidebar({ open: visible, onClose, onSettings, onOrganize }: Prop
       storeIds(COLLAPSED_KEY, next);
       return next;
     });
+  // A section folded by its heading while the heading was held at the top
+  // of the list: the list is brought to where the section now is, so that
+  // what was folded is still in sight and not somewhere above.
+  const folded = useRef<HTMLElement | null>(null);
+  const foldSection = (id: string, pressed: HTMLElement) => {
+    folded.current = pressed.closest<HTMLElement>('.sidebar-section');
+    toggleCollapsed(id);
+  };
+  useLayoutEffect(() => {
+    const section = folded.current;
+    folded.current = null;
+    const list = section?.closest<HTMLElement>('.sidebar-scroll');
+    if (!section || !list) return;
+    const above = list.getBoundingClientRect().top - section.getBoundingClientRect().top;
+    if (above > 0) list.scrollTop -= above;
+  }, [collapsed]);
   const toggleTag = (id: string) =>
     setOpenTags((current) => {
       const next = { ...current, [id]: !current[id] };
@@ -234,7 +250,7 @@ export function Sidebar({ open: visible, onClose, onSettings, onOrganize }: Prop
         className="section-fold"
         aria-label={`${collapsed[id] ? 'Expand' : 'Collapse'} ${title}`}
         aria-expanded={!collapsed[id]}
-        onClick={() => toggleCollapsed(id)}
+        onClick={(event) => foldSection(id, event.currentTarget)}
       >
         <ChevronRight className={collapsed[id] ? '' : 'expanded'} size={13} />
       </button>
@@ -245,8 +261,8 @@ export function Sidebar({ open: visible, onClose, onSettings, onOrganize }: Prop
             ? `All ${title.toLowerCase()}: find, rename, and arrange them`
             : `${collapsed[id] ? 'Show' : 'Hide'} the ${title.toLowerCase()}`
         }
-        onClick={() => {
-          if (!kind) return toggleCollapsed(id);
+        onClick={(event) => {
+          if (!kind) return foldSection(id, event.currentTarget);
           onClose();
           onOrganize(kind);
         }}

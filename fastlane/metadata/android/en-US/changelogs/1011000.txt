@@ -1,0 +1,1 @@
+An attachment can be shared: its menu has Share…, which opens Android's own sheet for it. Beside the notes, the heading of Shortcuts, of Notebooks and of Tags stays at the top while what is under it is gone through, and folds it from there.

@@ -1,5 +1,37 @@
 # Changelog
 
+## 1.11.0 — 2026-12-12
+
+Three things that were asked for after 1.10.0: the heading of a section beside the notes stays at the top while the section is gone through, a long name goes on in the next line on a computer as it does on a telephone, and an attachment can be shared on Android.
+
+### Added
+
+- **An attachment can be shared on Android.** Its menu had **Open with system app** and **Save as…**; to send a file to someone it had to be saved first and looked for in another application. The menu now also has **Share…**, which opens Android's own sheet for it: a messenger, mail, a cloud, a printer, whatever takes a file there. The other application is given a copy under the attachment's own name, as when it is opened, and may read that one file once. A computer has no such sheet and is not offered it: there a file is saved or opened.
+
+### Changed
+
+- **The heading of Shortcuts, of Notebooks and of Tags stays at the top of the list beside the notes** while what is under it is gone through, and the next one takes its place when it comes. A section that was unfolded and gone far into had to be gone back up to be folded; it is now folded from where one is, and the list is then brought to the folded section, so that it is in sight and not somewhere above.
+- **A name longer than its row goes on in the next line on a computer as well.** Since 1.8.3 it did so on a telephone and a tablet, and on a computer it was cut with three dots and shown whole to a pointer that rested on it. It is now whole in both: the names of notebooks, stacks, tags and shortcuts beside the notes, on their own screens, among the tags of the filter, in a menu, and as the heading of a list, which stays four lines at most. Under a note in the list the notebook and the title are one line each as before: the list is a preview.
+
+### Fixed
+
+- A pattern in `scripts/measure-quality.mjs` that could take very long on a file made for it (found by CodeQL; the script reads Bever's own source and is not part of the application).
+
+### Compatibility
+
+Nothing changes in a library or in the folder of a storage.
+
+### What was verified
+
+- The interface's tests (339), the core's (236, and 13 round trips) and the shell's (28).
+- **In the browser check**, in a window with a mouse and in one of a telephone's size under a finger: the heading of the notebooks is held at the top of the list when the list is gone into them; folded from there, the section is in sight, and is unfolded again; a name of 54 letters is whole beside the notes and takes more than one line. A computer's menu of an attachment has no **Share…**.
+- **The built Windows application**: 33 checks.
+- **The Android package** is built with the sharing in it.
+
+### Not verified
+
+- **Sharing was not tried on a device.** No telephone or tablet was connected. It hands the file on by the same provider, with the same grant to read it once, as **Open with system app** does, which was tried on both.
+
 ## 1.10.0 — 2026-12-10
 
 Text that Evernote encrypted can be read in its note with its passphrase. The picture of linked notes is coloured by how much each note is joined to, names the notes joined to most first, and has a switch for the names. The bar to find by in a note is at the top of the note. And every note of a library imported from Evernote was held against what Evernote wrote of it, which found four ways in which text lost its look: all four are put right, for notes that are already imported as well.

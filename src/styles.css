@@ -5953,33 +5953,68 @@ span.stack-toggle {
   }
 }
 
-/* Under a finger there is no pointer to rest on a name and be shown the rest
-   of it. A name that is longer than its row therefore goes on in the next
-   line there, in every list that has names in it: the notebooks, stacks,
-   tags and shortcuts beside the notes, their own screens, the tags of the
-   filter, the heading of the list, and what a menu offers. */
-@media (hover: none) {
-  .tree-row span,
-  .notes-header h1,
-  .organizer-header h1,
-  .organizer-name,
-  .filter-tags-list .checkbox-label > span,
-  .context-menu button span,
-  .import-notebooks label > span,
-  .link-results strong {
-    overflow: visible;
-    overflow-wrap: anywhere;
-    text-overflow: clip;
-    white-space: normal;
+/* A name that is longer than its row goes on in the next line, in every
+   list that has names in it: the notebooks, stacks, tags and shortcuts
+   beside the notes, their own screens, the tags of the filter, the heading
+   of the list, and what a menu offers. It is so under a finger, where there
+   is no pointer to rest on a name and be shown the rest of it, and on a
+   computer as well, where a name should not have to be waited for. */
+.tree-row span,
+.notes-header h1,
+.organizer-header h1,
+.organizer-name,
+.filter-tags-list .checkbox-label > span,
+.context-menu button span,
+.import-notebooks label > span,
+.link-results strong {
+  overflow: visible;
+  overflow-wrap: anywhere;
+  text-overflow: clip;
+  white-space: normal;
+}
+/* The heading of the list stays a heading: four lines of it, whatever it
+   names. The whole name is in the list it was opened from. */
+.notes-header h1 {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+  line-clamp: 4;
+}
+
+/* The heading of Shortcuts, of Notebooks and of Tags stays at the top of
+   the list for as long as what is under it is gone through, so that it is
+   folded from where one is and not from where it began. The next heading
+   takes its place when it comes. */
+.sidebar-scroll {
+  scroll-padding-top: 36px;
+}
+.sidebar-section h2.section-heading {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--panel) 62%, var(--sidebar));
+}
+/* A line under it while it is held there and rows pass beneath. */
+.sidebar-section h2.section-heading::after {
+  content: '';
+  position: absolute;
+  right: 0;
+  bottom: -1px;
+  left: 0;
+  height: 1px;
+  background: transparent;
+  pointer-events: none;
+}
+@supports (container-type: scroll-state) {
+  .sidebar-section h2.section-heading {
+    container-type: scroll-state;
   }
-  /* The heading of the list stays a heading: four lines of it, whatever it
-     names. The whole name is in the list it was opened from. */
-  .notes-header h1 {
-    display: -webkit-box;
-    overflow: hidden;
-    -webkit-box-orient: vertical;
-    -webkit-line-clamp: 4;
-    line-clamp: 4;
+  @container scroll-state(stuck: top) {
+    .sidebar-section h2.section-heading::after {
+      background: var(--line);
+    }
   }
 }
 

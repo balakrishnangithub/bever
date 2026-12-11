@@ -1,7 +1,6 @@
 import { NodeViewWrapper, type NodeViewProps } from '@tiptap/react';
 import {
   Download,
-  PenLine,
   ExternalLink,
   Eye,
   EyeOff,
@@ -13,11 +12,13 @@ import {
   LockKeyhole,
   MoreHorizontal,
   Paperclip,
+  PenLine,
+  Share2,
 } from 'lucide-react';
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 
 import { ContextMenu, type MenuItem } from '../components/ContextMenu';
-import { api, isNative, resourceUrl } from '../lib/api';
+import { api, isAndroid, isNative, resourceUrl } from '../lib/api';
 import { dialogs } from '../lib/dialogs';
 import { canOpen, openEncrypted, WrongPassphrase } from '../lib/enCrypt';
 import { formatBytes } from '../lib/syncProgress';
@@ -117,6 +118,18 @@ export function AttachmentView({ node, editor, selected, getPos, decorations }: 
       disabled: unavailable,
       onSelect: () => run(api.openAttachment),
     },
+    // Android has a sheet for handing a file to another application; on a
+    // computer a file is saved, or dragged from where it was saved.
+    ...(isAndroid
+      ? [
+          {
+            label: 'Share…',
+            icon: <Share2 />,
+            disabled: unavailable,
+            onSelect: () => run(api.shareAttachment),
+          },
+        ]
+      : []),
     {
       label: 'Save as…',
       icon: <Download />,

@@ -24,7 +24,7 @@ Bever is an independent project. It is not affiliated with, endorsed by, or spon
 - Create, rename, and delete notebooks, stacks, and tags. Deleting a notebook moves its notes to the trash.
 - Move, copy, tag, untag, trash, restore, delete, and export several notes at once.
 - Shortcuts to notes, notebooks, stacks, tags, and searches; note counts in the sidebar.
-- In the sidebar the shortcuts, the notebooks, and the tags are three boxes, each of which folds away and says how many it holds; what is in a stack or in a tag stands further in, under its name.
+- In the sidebar the shortcuts, the notebooks, and the tags are three boxes, each of which folds away and says how many it holds; what is in a stack or in a tag stands further in, under its name. The heading of a box stays at the top while the box is gone through, and a name longer than its row goes on in the next line.
 - Back and forward among the places you have been, as in a browser: a notebook, a search in it, a note, the screen of notebooks. The arrows beside the name, Alt+Left and Alt+Right, the side buttons of a mouse, and Android's Back all go the same way.
 - The order you choose for the list of notes, and for the notebooks and the tags on their screens, is remembered on the device.
 - The list of notes shows each note by its largest picture, by the one you choose from a picture's menu (**Use as note thumbnail**), or by none: the thumbnail is taken away, and brought back, in the note's information.
@@ -37,7 +37,7 @@ Bever is an independent project. It is not affiliated with, endorsed by, or spon
 
 - Rich text: headings, font family, size and color, bold, italic, underline, strikethrough, highlight, inline code, lists, checklists, alignment, indentation, quotes, code blocks, horizontal lines, subscript and superscript, links, and links between notes.
 - Tables inserted at a chosen size, with named row, column, and header tools and columns that can be dragged wider.
-- Attachments inserted at the cursor from a file picker, the clipboard, or drag and drop. Images, audio, and video are shown in the note; any attachment can be opened in another application or saved to a file. A picture that was stored as a file of no particular kind is shown as the picture it is.
+- Attachments inserted at the cursor from a file picker, the clipboard, or drag and drop. Images, audio, and video are shown in the note; any attachment can be opened in another application or saved to a file, and on Android shared through the system's own sheet. A picture that was stored as a file of no particular kind is shown as the picture it is.
 - Attachments that can be read are read where they are, in a preview over the window: PDFs, EPUB books chapter by chapter, texts written in Markdown, plain texts and source code, tables of text (CSV), and the list of what a ZIP archive holds. They are read on the device; scripts in them do not run, and nothing they name on the web is fetched.
 - Pictures at the size and alignment Evernote recorded; a selected picture can be dragged to any width, aligned left, centre, or right, or made to fill the width.
 - Sketches are begun from a note's toolbar, and those drawn in Evernote open stroke by stroke: draw with a pen or highlighter, erase, snap hand-drawn shapes, change the paper, and save in the form Evernote reads. A pen that reports its pressure draws thin and thick lines. Selected strokes can be moved, resized by a corner, and given another colour or pen size.

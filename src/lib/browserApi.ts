@@ -2188,6 +2188,7 @@ export const browserApi: BeverApi = {
   exportNotes: demo((): number | null => nativeOnly('ENEX export')()),
   saveAttachment: demo((): boolean => nativeOnly('Saving attachments')()),
   openAttachment: demo(nativeOnly('Opening attachments')),
+  shareAttachment: demo(nativeOnly('Sharing attachments')),
   openExternalUrl: demo((url: string) => {
     if (!/^(https?|mailto|tel):/i.test(url)) throw new Error('This link is not opened from notes.');
     window.open(url, '_blank', 'noopener,noreferrer');

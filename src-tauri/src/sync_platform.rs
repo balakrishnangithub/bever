@@ -109,6 +109,19 @@ impl SyncPlatform {
                 BeverError::Invalid(format!("no application could open the attachment: {error}"))
             })
     }
+
+    /// Offers a file from the application's cache to other applications, in
+    /// Android's sheet for sharing.
+    pub(crate) fn share_file(&self, path: &str, mime: &str) -> BeverResult<()> {
+        self.handle
+            .run_mobile_plugin::<()>(
+                "shareFile",
+                serde_json::json!({ "path": path, "mime": mime }),
+            )
+            .map_err(|error| {
+                BeverError::Invalid(format!("the attachment could not be shared: {error}"))
+            })
+    }
 }
 
 #[cfg(not(target_os = "android"))]
