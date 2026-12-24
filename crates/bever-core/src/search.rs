@@ -1,6 +1,6 @@
 //! Offline search: Evernote-style query operators compiled to parameterized
 //! SQL over the notes table and its FTS5 index.
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use chrono::{Datelike, Duration, Local, Months, NaiveDate, NaiveDateTime, TimeZone};
 use rusqlite::{params_from_iter, types::Value as SqlValue, Connection};
@@ -9,7 +9,9 @@ use crate::{
     db::Library,
     error::{BeverError, Result},
     marks,
-    models::{NoteFilter, NotePage, NoteSort, NoteSummary, TagMatch},
+    models::{
+        DayCount, ListedNote, NoteDate, NoteFilter, NotePage, NoteSort, NoteSummary, TagMatch,
+    },
     natural,
 };
 
@@ -283,15 +285,106 @@ pub(crate) fn listing_tags(library: &Library, filter: &NoteFilter) -> Result<Has
     } else {
         filter
     };
+    whole_listing(library, filter, tags_of_terms)
+}
+
+/// What `ask` finds out about the whole of the listing [`search_notes`]
+/// gives for the filter: asked about the words as they were typed, and,
+/// where no note answers those, about the spelling the search goes by then.
+/// `ask` also says whether any note answers.
+fn whole_listing<T>(
+    library: &Library,
+    filter: &NoteFilter,
+    ask: impl Fn(&Library, &NoteFilter, &[Term]) -> Result<(T, bool)>,
+) -> Result<T> {
     let terms = tokenize(&filter.query);
-    let (tags, any) = tags_of_terms(library, filter, &terms)?;
+    let (found, any) = ask(library, filter, &terms)?;
     if any {
-        return Ok(tags);
+        return Ok(found);
     }
     let Some(respelt) = respelled(library, &terms)? else {
-        return Ok(tags);
+        return Ok(found);
     };
-    Ok(tags_of_terms(library, filter, &respelt)?.0)
+    Ok(ask(library, filter, &respelt)?.0)
+}
+
+/// Every note of a listing, whatever page is asked for, in no order: what
+/// is needed to act on all of them at once.
+pub(crate) fn listed_notes(library: &Library, filter: &NoteFilter) -> Result<Vec<ListedNote>> {
+    whole_listing(library, filter, |library, filter, terms| {
+        let pinned = marks::pin_place_sql();
+        let notes = ask_all(
+            library,
+            filter,
+            terms,
+            &format!("n.id, ({pinned}) IS NOT NULL, n.deleted_at IS NOT NULL"),
+            |row| {
+                Ok(ListedNote {
+                    id: row.get(0)?,
+                    pinned: row.get(1)?,
+                    trashed: row.get(2)?,
+                })
+            },
+        )?;
+        let any = !notes.is_empty();
+        Ok((notes, any))
+    })
+}
+
+/// How many notes of a listing were made, or last changed, on each day:
+/// the days that have a note, the earliest first. A day is one of this
+/// device's own time, as it is for the filter's dates.
+pub(crate) fn notes_by_day(
+    library: &Library,
+    filter: &NoteFilter,
+    date: NoteDate,
+) -> Result<Vec<DayCount>> {
+    whole_listing(library, filter, |library, filter, terms| {
+        let column = match date {
+            NoteDate::Created => "n.created_at",
+            NoteDate::Updated => "n.updated_at",
+        };
+        let times = ask_all(library, filter, terms, column, |row| row.get::<_, i64>(0))?;
+        let any = !times.is_empty();
+        let mut days = BTreeMap::<NaiveDate, u64>::new();
+        for time in times {
+            // A time no calendar has is on no day; it is not counted as one.
+            if let Some(time) = Local.timestamp_millis_opt(time).earliest() {
+                *days.entry(time.date_naive()).or_default() += 1;
+            }
+        }
+        let days = days
+            .into_iter()
+            .map(|(day, notes)| DayCount {
+                day: day.format("%Y-%m-%d").to_string(),
+                notes,
+            })
+            .collect();
+        Ok((days, any))
+    })
+}
+
+/// `columns` of every note that answers `terms` and passes `filter`.
+fn ask_all<T>(
+    library: &Library,
+    filter: &NoteFilter,
+    terms: &[Term],
+    columns: &str,
+    read: impl FnMut(&rusqlite::Row<'_>) -> rusqlite::Result<T>,
+) -> Result<Vec<T>> {
+    let mut compiled = compile_terms(terms)?;
+    let Scope {
+        from,
+        where_sql,
+        parameters,
+        ..
+    } = scope(&mut compiled, filter);
+    let connection = library.connection.lock();
+    let found = connection
+        .prepare(&format!("SELECT {columns} FROM {from} WHERE {where_sql}"))?
+        .query_map(params_from_iter(parameters.iter()), read)?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(found)
 }
 
 /// The tags of the notes that answer `terms`, and whether any note does.
@@ -2300,6 +2393,114 @@ mod tests {
         assert_eq!(least_between(&[&vec![4, 9], &vec![2, 10]]), Some(0));
         assert_eq!(least_between(&[&vec![9], &vec![2]]), None);
         assert_eq!(least_between(&[&vec![1], &vec![3], &vec![2, 6]]), Some(3));
+    }
+
+    #[test]
+    fn a_whole_listing_is_told_whatever_page_of_it_is_asked_for() {
+        let (_directory, library) = library();
+        let notebook = library.snapshot().unwrap().notebooks[0].id.clone();
+        let ids = (0..7)
+            .map(|at| {
+                let tags: &[&str] = if at % 2 == 0 { &["even"] } else { &[] };
+                add_note(&library, &format!("Greenhouse {at}"), "<p>x</p>", tags)
+            })
+            .collect::<Vec<_>>();
+        library.set_pinned(&ids[1..3], true).unwrap();
+        library.set_notes_trashed(&ids[..1], true).unwrap();
+        let whole = |filter: NoteFilter| {
+            let page = library.list_notes(&filter).unwrap();
+            let listed = library.listed_notes(&filter).unwrap();
+            assert_eq!(page.total as usize, listed.len());
+            listed
+                .into_iter()
+                .map(|note| (note.id.clone(), note))
+                .collect::<HashMap<_, _>>()
+        };
+        // The page asked for has one note; the listing has all of them.
+        let all = whole(NoteFilter {
+            limit: 1,
+            offset: 3,
+            ..NoteFilter::default()
+        });
+        assert_eq!(all.len(), 6);
+        assert!(!all.contains_key(&ids[0]));
+        assert!(all[&ids[1]].pinned && all[&ids[2]].pinned && !all[&ids[3]].pinned);
+        assert!(all.values().all(|note| !note.trashed));
+        // As narrow as the listing is, with the trash where it is in it.
+        let with_trash = whole(NoteFilter {
+            query: "tag:even".into(),
+            notebook_id: Some(notebook),
+            include_trash: true,
+            ..NoteFilter::default()
+        });
+        assert_eq!(with_trash.len(), 4);
+        assert!(with_trash[&ids[0]].trashed && !with_trash[&ids[2]].trashed);
+        // Also where the search was answered by another spelling.
+        let respelt = whole(NoteFilter {
+            query: "grenhouse".into(),
+            ..NoteFilter::default()
+        });
+        assert_eq!(respelt.len(), 6);
+        assert!(whole(NoteFilter {
+            query: "qzxvkjw".into(),
+            ..NoteFilter::default()
+        })
+        .is_empty());
+    }
+
+    #[test]
+    fn notes_are_counted_by_the_day_they_were_made_or_changed_on() {
+        let (_directory, library) = library();
+        let at = |year, month, day, hour| {
+            Local
+                .with_ymd_and_hms(year, month, day, hour, 30, 0)
+                .earliest()
+                .unwrap()
+                .timestamp_millis()
+        };
+        for (title, created, updated) in [
+            // The first and the last hour of a day are that day, in this
+            // device's own time.
+            ("One", at(2024, 2, 29, 0), at(2025, 1, 1, 12)),
+            ("Two", at(2024, 2, 29, 23), at(2025, 1, 1, 13)),
+            ("Three", at(2024, 3, 1, 0), at(2024, 3, 1, 1)),
+            ("Long ago", at(1975, 12, 31, 12), at(2025, 1, 1, 14)),
+        ] {
+            let id = add_note(&library, title, "<p>x</p>", &[]);
+            library
+                .update_note_timestamps(&id, created, updated)
+                .unwrap();
+        }
+        let days = |filter: &NoteFilter, date| {
+            library
+                .notes_by_day(filter, date)
+                .unwrap()
+                .into_iter()
+                .map(|day| (day.day, day.notes))
+                .collect::<Vec<_>>()
+        };
+        let day = |day: &str, notes| (day.to_owned(), notes);
+        assert_eq!(
+            days(&NoteFilter::default(), NoteDate::Created),
+            [
+                day("1975-12-31", 1),
+                day("2024-02-29", 2),
+                day("2024-03-01", 1)
+            ]
+        );
+        assert_eq!(
+            days(&NoteFilter::default(), NoteDate::Updated),
+            [day("2024-03-01", 1), day("2025-01-01", 3)]
+        );
+        // Of the listing, not of the library.
+        let some = NoteFilter {
+            query: "intitle:t".into(),
+            ..NoteFilter::default()
+        };
+        assert_eq!(
+            days(&some, NoteDate::Created),
+            [day("2024-02-29", 1), day("2024-03-01", 1)]
+        );
     }
 
     #[test]

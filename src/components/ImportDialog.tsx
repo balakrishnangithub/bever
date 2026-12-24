@@ -1,5 +1,5 @@
 import { AlertTriangle, Check, FileInput, HardDrive, X } from 'lucide-react';
-import { useId } from 'react';
+import { useMemo } from 'react';
 
 import { importPercent } from '../lib/importProgress';
 import { useBackCloses } from '../lib/useBackCloses';
@@ -8,6 +8,7 @@ import { formatBytes } from '../lib/syncProgress';
 import { useImportStore } from '../store/useImportStore';
 import { useLibraryStore } from '../store/useLibraryStore';
 import type { EvernoteNotebook, ImportOutcome, ImportProgress } from '../types';
+import { SuggestField } from './SuggestField';
 
 const plural = (count: number, noun: string) => `${count.toLocaleString()} ${noun}${count === 1 ? '' : 's'}`;
 
@@ -46,7 +47,7 @@ export function ImportDialog() {
   const dismiss = useImportStore((state) => state.dismiss);
   const notebooks = useLibraryStore((state) => state.overview.notebooks);
   const ocrEnabled = useLibraryStore((state) => state.settings.ocrEnabled);
-  const notebookListId = useId();
+  const notebookNames = useMemo(() => notebooks.map((notebook) => notebook.name), [notebooks]);
   // Going back does what the cross does: an import that is running goes on
   // out of sight, and anything else is put away.
   useBackCloses(open && phase !== 'idle', phase === 'running' ? hide : dismiss);
@@ -164,22 +165,19 @@ export function ImportDialog() {
                   </span>
                   <label>
                     Notebook
-                    <input
+                    <SuggestField
                       autoFocus={index === 0}
-                      list={notebookListId}
+                      listLabel="Notebooks there are"
+                      names={notebookNames}
                       value={names[file.token] ?? ''}
                       maxLength={255}
-                      onChange={(event) => setName(file.token, event.target.value)}
+                      onValue={(name) => setName(file.token, name)}
+                      onPick={(name) => setName(file.token, name)}
                     />
                   </label>
                 </li>
               ))}
             </ul>
-            <datalist id={notebookListId}>
-              {notebooks.map((notebook) => (
-                <option key={notebook.id} value={notebook.name} />
-              ))}
-            </datalist>
             <p className="settings-pending">
               {plural(files.length, 'file')}
               {totalSize > 0 ? `, ${formatBytes(totalSize)}` : ''}.{' '}

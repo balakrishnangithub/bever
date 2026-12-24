@@ -8,8 +8,8 @@ use std::collections::HashMap;
 use bever_core::{
     error::{BeverError, Result as BeverResult},
     models::{
-        LibraryCounts, LibrarySnapshot, LinkGraph, Note, NoteFilter, NotePage, NoteVersion,
-        SaveNote, SavedNote, ThumbnailChoice,
+        DayCount, LibraryCounts, LibrarySnapshot, LinkGraph, ListedNote, Note, NoteDate,
+        NoteFilter, NotePage, NoteVersion, SaveNote, SavedNote, ThumbnailChoice,
     },
     Library,
 };
@@ -51,6 +51,28 @@ pub(crate) async fn listing_tags(
     filter: NoteFilter,
 ) -> Result<HashMap<String, u64>, String> {
     blocking(&app, move |_, state| state.library.listing_tags(&filter)).await
+}
+
+/// Every note of a listing, for acting on all of them at once.
+#[tauri::command]
+pub(crate) async fn listed_notes(
+    app: AppHandle,
+    filter: NoteFilter,
+) -> Result<Vec<ListedNote>, String> {
+    blocking(&app, move |_, state| state.library.listed_notes(&filter)).await
+}
+
+/// How many notes of a listing were made or changed on each day.
+#[tauri::command]
+pub(crate) async fn notes_by_day(
+    app: AppHandle,
+    filter: NoteFilter,
+    date: NoteDate,
+) -> Result<Vec<DayCount>, String> {
+    blocking(&app, move |_, state| {
+        state.library.notes_by_day(&filter, date)
+    })
+    .await
 }
 
 /// The titles of notes, by id, for links that are shown by them.

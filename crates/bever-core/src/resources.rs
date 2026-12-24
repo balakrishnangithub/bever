@@ -53,10 +53,7 @@ impl Library {
                 str::to_owned,
             );
         let (width, height) = if mime.starts_with("image/") {
-            image::ImageReader::open(self.blob_path(&stored.sha256)?)
-                .ok()
-                .and_then(|reader| reader.with_guessed_format().ok())
-                .and_then(|reader| reader.into_dimensions().ok())
+            crate::picture::dimensions(&self.read_blob(&stored.sha256)?)
                 .map_or((None, None), |(width, height)| (Some(width), Some(height)))
         } else {
             (None, None)
@@ -214,7 +211,7 @@ impl Library {
 pub(crate) fn mark_ocr_pending(connection: &Connection, note_id: &str) -> Result<u64> {
     const ELIGIBLE: &str =
         "note_id = ?1 AND ocr_state = 0 AND recognition_xml IS NULL AND recognition_text IS NULL
-         AND mime IN ('image/png', 'image/jpeg', 'image/webp')";
+         AND mime IN ('image/png', 'image/jpeg', 'image/webp', 'image/heic', 'image/heif')";
     let reused = connection.execute(
         &format!(
             "UPDATE resources SET ocr_state = {OCR_DONE},

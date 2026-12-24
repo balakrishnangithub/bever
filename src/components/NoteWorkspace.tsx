@@ -19,9 +19,10 @@ import {
   Undo2,
   X,
 } from 'lucide-react';
-import { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 
 import { DraftController } from '../editor/draftController';
+import { useNoteZoom } from '../editor/noteZoom';
 import { RichEditor } from '../editor/RichEditor';
 import { api, isNative } from '../lib/api';
 import { dialogs } from '../lib/dialogs';
@@ -39,6 +40,8 @@ import {
   type Resource,
   type ThumbnailChoice,
 } from '../types';
+import { NoteOutline } from './NoteOutline';
+import { SuggestField } from './SuggestField';
 
 interface WorkspaceProps {
   onBack: () => void;
@@ -106,8 +109,8 @@ function NoteEditor({ note, onBack, focused, onToggleFocus }: WorkspaceProps & {
   useBackCloses(metadataOpen, () => setMetadataOpen(false));
   useBackCloses(shortcutsOpen, () => setShortcutsOpen(false));
   const [tagInput, setTagInput] = useState('');
-  const tagListId = useId();
   const titleInput = useRef<HTMLTextAreaElement>(null);
+  const { column, element: columnElement, zoom, reset: resetZoom } = useNoteZoom();
   const trashed = note.deletedAt !== null;
   const readOnly = trashed || locked;
   const isShortcut = shortcuts.some((item) => item.targetType === 'note' && item.targetId === note.id);
@@ -276,13 +279,20 @@ function NoteEditor({ note, onBack, focused, onToggleFocus }: WorkspaceProps & {
     void refreshNotes();
   };
 
+  /** Puts tags on the note: the one typed, or several with commas between them. */
+  const addTags = (typed: string) => {
+    const tags = [...draft.tags];
+    for (const part of typed.split(',')) {
+      const name = part.trim().replace(/^#/, '');
+      if (!name || tags.some((tag) => tag.toLowerCase() === name.toLowerCase())) continue;
+      // Use the spelling of an existing tag rather than creating a near-duplicate.
+      tags.push(allTags.find((tag) => tag.name.toLowerCase() === name.toLowerCase())?.name ?? name);
+    }
+    if (tags.length > draft.tags.length) controller.update('tags', tags);
+  };
   const addTag = () => {
-    const name = tagInput.trim().replace(/^#/, '');
     setTagInput('');
-    if (!name || draft.tags.some((tag) => tag.toLowerCase() === name.toLowerCase())) return;
-    // Use the spelling of an existing tag rather than creating a near-duplicate.
-    const existing = allTags.find((tag) => tag.name.toLowerCase() === name.toLowerCase());
-    controller.update('tags', [...draft.tags, existing?.name ?? name]);
+    addTags(tagInput);
   };
 
   const deletePermanently = async () => {
@@ -298,9 +308,10 @@ function NoteEditor({ note, onBack, focused, onToggleFocus }: WorkspaceProps & {
     }
   };
 
-  const suggestions = allTags.filter(
-    (tag) => !draft.tags.some((name) => name.toLowerCase() === tag.name.toLowerCase()),
-  );
+  const otherTags = useMemo(() => {
+    const own = new Set(draft.tags.map((name) => name.toLowerCase()));
+    return allTags.map((tag) => tag.name).filter((name) => !own.has(name.toLowerCase()));
+  }, [allTags, draft.tags]);
 
   return (
     <main className="editor-panel">
@@ -474,97 +485,127 @@ function NoteEditor({ note, onBack, focused, onToggleFocus }: WorkspaceProps & {
         </div>
       </header>
       <div className={`workspace-body ${metadataOpen ? 'with-metadata' : ''}`}>
-        <div className="document-column" tabIndex={0} aria-label="Note document">
-          {/* Where the editor shows its bar to find by: it stays at the top while the note moves. */}
-          <div className="note-find-place" />
-          <div className="note-identity">
-            <select
-              aria-label="Notebook"
-              value={draft.notebookId}
-              disabled={readOnly}
-              onChange={(event) => controller.update('notebookId', event.target.value)}
-            >
-              {notebooks.map((notebook) => (
-                <option key={notebook.id} value={notebook.id}>
-                  {notebook.name}
-                </option>
-              ))}
-            </select>
-            <span>·</span>
-            <time dateTime={new Date(note.updatedAt).toISOString()}>
-              {new Date(note.updatedAt).toLocaleDateString([], {
-                month: 'long',
-                day: 'numeric',
-                year: 'numeric',
-              })}
-            </time>
-          </div>
-          <textarea
-            ref={titleInput}
-            className="note-title"
-            aria-label="Note title"
-            placeholder="Untitled"
-            rows={1}
-            value={draft.title}
-            readOnly={readOnly}
-            onChange={(event) => controller.update('title', event.target.value.replace(/[\r\n]+/g, ' '))}
-          />
-          <div className="note-tags">
-            <Tag className="note-tags-icon" aria-label="Tags" />
-            {draft.tags.map((tag) => (
-              <button
-                key={tag}
-                title={readOnly ? tag : `Remove ${tag}`}
-                disabled={readOnly}
-                onClick={() =>
-                  controller.update(
-                    'tags',
-                    draft.tags.filter((item) => item !== tag),
-                  )
-                }
-              >
-                {tag}
-                {!readOnly && <X />}
-              </button>
-            ))}
-            {!readOnly && (
-              <>
-                <input
-                  aria-label="Add a tag"
-                  placeholder="Add tag"
-                  list={tagListId}
-                  value={tagInput}
-                  onChange={(event) => setTagInput(event.target.value)}
-                  onKeyDown={(event) => {
-                    if (event.key === 'Enter' || event.key === ',') {
-                      event.preventDefault();
-                      addTag();
-                    }
-                  }}
-                  onBlur={addTag}
+        <div className="document-frame">
+          <div className="document-column" ref={column} tabIndex={0} aria-label="Note document">
+            <div className="document-page">
+              {/* Where the editor shows its bar to find by: it stays at the top while the note moves. */}
+              <div className="note-find-place" />
+              {/* The note itself, with the editor's text under it: both are made larger together. */}
+              <div className="note-head">
+                <div className="note-identity">
+                  <select
+                    aria-label="Notebook"
+                    value={draft.notebookId}
+                    disabled={readOnly}
+                    onChange={(event) => controller.update('notebookId', event.target.value)}
+                  >
+                    {notebooks.map((notebook) => (
+                      <option key={notebook.id} value={notebook.id}>
+                        {notebook.name}
+                      </option>
+                    ))}
+                  </select>
+                  <span>·</span>
+                  <time dateTime={new Date(note.updatedAt).toISOString()}>
+                    {new Date(note.updatedAt).toLocaleDateString([], {
+                      month: 'long',
+                      day: 'numeric',
+                      year: 'numeric',
+                    })}
+                  </time>
+                </div>
+                <textarea
+                  ref={titleInput}
+                  className="note-title"
+                  aria-label="Note title"
+                  placeholder="Untitled"
+                  rows={1}
+                  value={draft.title}
+                  readOnly={readOnly}
+                  onChange={(event) =>
+                    controller.update('title', event.target.value.replace(/[\r\n]+/g, ' '))
+                  }
                 />
-                <datalist id={tagListId}>
-                  {suggestions.map((tag) => (
-                    <option key={tag.id} value={tag.name} />
+                <div className="note-tags">
+                  <Tag className="note-tags-icon" aria-label="Tags" />
+                  {draft.tags.map((tag) => (
+                    <button
+                      key={tag}
+                      title={readOnly ? tag : `Remove ${tag}`}
+                      disabled={readOnly}
+                      onClick={() =>
+                        controller.update(
+                          'tags',
+                          draft.tags.filter((item) => item !== tag),
+                        )
+                      }
+                    >
+                      {tag}
+                      {!readOnly && <X />}
+                    </button>
                   ))}
-                </datalist>
-                <Plus className="tag-plus" />
-              </>
-            )}
+                  {!readOnly && (
+                    <>
+                      <SuggestField
+                        aria-label="Add a tag"
+                        placeholder="Add tag"
+                        listLabel="Tags there are"
+                        several
+                        names={otherTags}
+                        value={tagInput}
+                        autoCapitalize="none"
+                        enterKeyHint="done"
+                        onValue={(typed) => {
+                          // A phone's keyboard does not say which key was pressed:
+                          // a comma is seen by its being there.
+                          const comma = typed.lastIndexOf(',');
+                          if (comma >= 0) addTags(typed.slice(0, comma));
+                          setTagInput(typed.slice(comma + 1));
+                        }}
+                        onPick={(name) => {
+                          setTagInput('');
+                          addTags(name);
+                        }}
+                        onKeyDown={(event) => {
+                          if (event.key === 'Enter') {
+                            event.preventDefault();
+                            addTag();
+                          }
+                        }}
+                        onBlur={addTag}
+                      />
+                      <Plus className="tag-plus" />
+                    </>
+                  )}
+                </div>
+              </div>
+              <RichEditor
+                note={{ ...note, contentHtml: draft.contentHtml }}
+                editable={!readOnly}
+                contentVersion={contentVersion}
+                storedHtml={note.contentHtml}
+                highlight={highlight}
+                onChange={(html) => controller.update('contentHtml', html)}
+                onAttachFiles={attachFiles}
+                onAttachBlob={attachBlob}
+                onThumbnail={(md5) =>
+                  void chooseThumbnail(md5 ? { kind: 'picture', md5 } : { kind: 'automatic' })
+                }
+              />
+              {zoom > 1 && (
+                <button
+                  className="zoom-chip"
+                  onClick={resetZoom}
+                  title="Show the note at its own size again"
+                  aria-label={`Zoomed to ${Math.round(zoom * 100)}%. Show the note at its own size again`}
+                >
+                  {Math.round(zoom * 100)}%
+                  <X />
+                </button>
+              )}
+            </div>
           </div>
-          <RichEditor
-            note={{ ...note, contentHtml: draft.contentHtml }}
-            editable={!readOnly}
-            contentVersion={contentVersion}
-            storedHtml={note.contentHtml}
-            highlight={highlight}
-            onChange={(html) => controller.update('contentHtml', html)}
-            onAttachFiles={attachFiles}
-            onAttachBlob={attachBlob}
-            onThumbnail={(md5) =>
-              void chooseThumbnail(md5 ? { kind: 'picture', md5 } : { kind: 'automatic' })
-            }
-          />
+          <NoteOutline column={columnElement} />
         </div>
         {metadataOpen && (
           <MetadataPanel

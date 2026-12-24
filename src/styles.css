@@ -1303,15 +1303,49 @@ kbd {
   flex-direction: column;
   min-width: 0;
   min-height: 0;
-  overflow-y: auto;
-  padding: 27px clamp(24px, 5vw, 76px) 50px;
+  overflow: auto;
+  padding: 27px 0 50px;
   scrollbar-width: thin;
+  /* How wide the lines of a note get, and the margin at either side of
+     them. The margin is the note's own, not the window's: a note that is
+     made larger takes it along. */
+  --note-measure: 790px;
+  --note-side: clamp(24px, 5vw, 76px);
+}
+.document-frame {
+  position: relative;
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+}
+/* As wide as the note is shown: what is to stay in sight in it, at the top
+   or at a side, does so for as far as the note goes. */
+.document-page {
+  display: flex;
+  flex: 1 0 auto;
+  flex-direction: column;
+  width: 100%;
+}
+.note-head,
+.note-zoom {
+  width: 100%;
+  max-width: calc(var(--note-measure) + 2 * var(--note-side));
+  margin: 0 auto;
+  padding: 0 var(--note-side);
+}
+.note-head {
+  flex: none;
+}
+.note-zoom {
+  display: flex;
+  flex: 1 0 auto;
+  flex-direction: column;
 }
 .note-identity {
   display: flex;
   align-items: center;
   gap: 8px;
-  max-width: 790px;
   width: 100%;
   margin: 0 auto 13px;
   color: var(--faint);
@@ -1330,7 +1364,6 @@ kbd {
   /* The column is a flex box: without this a long note squeezes the title
      back to one line and cuts off whatever wrapped. */
   flex: none;
-  max-width: 790px;
   width: 100%;
   min-height: 48px;
   margin: 0 auto;
@@ -1353,7 +1386,6 @@ kbd {
   align-items: center;
   flex-wrap: wrap;
   gap: 5px;
-  max-width: 790px;
   width: 100%;
   min-height: 34px;
   margin: 8px auto 9px;
@@ -1394,19 +1426,21 @@ kbd {
      a box cut to the visible height let it scroll away in any long note. */
   flex: 1 0 auto;
   flex-direction: column;
-  max-width: 790px;
   width: 100%;
-  margin: 0 auto;
 }
 .editor-toolbar {
+  --bar-over: 10px;
   position: sticky;
   top: -27px;
   z-index: 10;
+  flex: none;
+  width: calc(100% - 2 * (var(--note-side) - var(--bar-over)));
+  max-width: calc(var(--note-measure) + 2 * var(--bar-over));
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: 3px;
-  margin: 0 -10px 13px;
+  margin: 0 auto 13px;
   padding: 7px 8px;
   border: 1px solid var(--soft-line);
   border-radius: 8px;
@@ -1620,6 +1654,12 @@ kbd {
 .note-prose mark {
   padding: 0 2px;
   border-radius: 2px;
+}
+/* A highlight keeps its pale colour on a dark screen, where the light text
+   of the note could not be read on it. Text with a colour of its own keeps
+   that: it is in a span, around the highlight or in it. */
+.note-prose :not(span) > mark[data-color] {
+  color: #1f1b17 !important;
 }
 .note-prose hr {
   margin: 24px 0;
@@ -1925,35 +1965,134 @@ kbd {
   font-size: 21px;
   letter-spacing: -0.5px;
 }
-.link-modal > input {
-  width: 100%;
-  padding: 10px 12px;
-  border: 1px solid var(--line);
-  border-radius: 7px;
-  background: var(--panel);
-  font-size: 13px;
+/* Choosing a note to link to. What is searched for stays in its place;
+   the notes found scroll under it, and the filters lie over them. */
+.modal.link-modal {
+  display: flex;
+  flex-direction: column;
+  width: min(620px, 100%);
+  height: min(700px, 100%);
+  max-height: 100%;
+  overflow: hidden;
+  padding-bottom: 12px;
+}
+.link-modal > header {
+  margin-bottom: 14px;
+}
+.link-find {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+.link-find .search-wrap {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+}
+.filters-button {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+.filters-button.active {
+  color: var(--accent);
+}
+.filters-button svg {
+  width: 13px;
+  height: 13px;
+}
+.filters-button span {
+  display: grid;
+  place-items: center;
+  min-width: 15px;
+  height: 15px;
+  border-radius: 8px;
+  background: var(--accent);
+  color: var(--on-accent);
+  font-size: 10px;
+}
+.link-count {
+  margin: 10px 2px 6px;
+  color: var(--faint);
+  font-size: 12px;
+}
+.link-stage {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  margin: 0 -11px;
+}
+.link-stage .filter-panel,
+.timeline-stage .filter-panel {
+  top: 0;
+  max-height: calc(100% - 8px);
 }
 .link-results {
-  display: grid;
-  gap: 4px;
-  margin-top: 12px;
+  height: 100%;
+  padding: 0 11px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  touch-action: pan-x pan-y;
+  scrollbar-width: thin;
+  scrollbar-color: var(--line) transparent;
+}
+.link-result {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  padding-bottom: 2px;
+}
+.link-result-waiting {
+  height: 62px;
 }
 .link-results button {
-  display: flex;
-  justify-content: space-between;
-  gap: 15px;
-  padding: 10px;
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr);
+  gap: 3px 10px;
+  width: 100%;
+  min-height: 44px;
+  padding: 9px 10px;
   border-radius: 7px;
   text-align: left;
 }
-.link-results button:hover {
+.link-results button svg {
+  width: 15px;
+  height: 15px;
+  margin-top: 1px;
+  color: var(--accent);
+}
+.link-results button:hover:enabled,
+.link-results button[aria-selected='true'] {
   background: var(--accent-soft);
+}
+.link-results button:disabled {
+  opacity: 0.55;
 }
 .link-results strong {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   font-size: 13px;
+}
+.link-results em,
+.link-results span {
+  grid-column: 2;
+}
+.link-results em {
+  display: -webkit-box;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  color: var(--muted);
+  font-size: 12px;
+  font-style: normal;
+  line-height: 1.45;
 }
 .link-results span {
   color: var(--faint);
@@ -2221,8 +2360,7 @@ kbd {
     grid-template-columns: 218px 310px minmax(0, 1fr);
   }
   .document-column {
-    padding-left: 30px;
-    padding-right: 30px;
+    --note-side: 30px;
   }
   .editor-toolbar {
     flex-wrap: nowrap;
@@ -2357,15 +2495,15 @@ kbd {
     display: none;
   }
   .document-column {
-    padding: 20px 18px 40px;
+    --note-side: 18px;
+    padding: 20px 0 40px;
   }
   .note-title {
     font-size: 30px;
   }
   .editor-toolbar {
+    --bar-over: 6px;
     top: -20px;
-    margin-left: -6px;
-    margin-right: -6px;
   }
   .note-prose {
     font-size: 16px;
@@ -2531,6 +2669,7 @@ kbd {
   justify-content: flex-end;
   height: 0;
   margin: -19px 0 19px;
+  padding: 0 var(--note-side);
 }
 .note-find-place .note-find {
   position: static;
@@ -3658,7 +3797,10 @@ kbd {
   flex: 1 0 100%;
   flex-wrap: wrap;
   gap: 2px;
-  padding-top: 3px;
+  min-width: 0;
+  margin: 0;
+  padding: 3px 0 0;
+  border: 0;
   border-top: 1px solid color-mix(in srgb, var(--accent) 16%, transparent);
 }
 .bulk-actions > button {
@@ -4053,11 +4195,8 @@ kbd {
   .app-shell.note-focus > .notes-panel {
     display: none;
   }
-  .app-shell.note-focus .note-identity,
-  .app-shell.note-focus .note-title,
-  .app-shell.note-focus .note-tags,
-  .app-shell.note-focus .rich-editor {
-    max-width: 1080px;
+  .app-shell.note-focus .document-column {
+    --note-measure: 1080px;
   }
 }
 @media (max-width: 760px) {
@@ -4888,10 +5027,12 @@ span.stack-toggle {
 }
 @media (pointer: coarse) {
   /* The handle stands in for the bar the system would draw. */
-  .note-list {
+  .note-list,
+  .document-column {
     scrollbar-width: none;
   }
-  .note-list::-webkit-scrollbar {
+  .note-list::-webkit-scrollbar,
+  .document-column::-webkit-scrollbar {
     display: none;
   }
 }
@@ -5495,30 +5636,46 @@ span.stack-toggle {
   overflow-wrap: anywhere;
 }
 
-/* A note made larger to look at. Its lines stay as they are: it becomes
-   wider than its place, and is moved to see what does not fit. */
-.note-zoom {
-  /* Two fingers on a note change its size; the window is not zoomed. */
-  touch-action: pan-x pan-y;
+/* A note made larger to look at. Its lines stay as they are: the page they
+   are on, with its margins, becomes wider than the window, and is moved to
+   see what does not fit. (Two fingers on a note change its size, and not
+   the window's: see `touch-action` of the column.) The sizes are said by
+   `useNoteZoom`. */
+.document-column.zoomed > .document-page {
+  width: var(--note-wide);
 }
-.note-zoom.zoomed {
-  overflow-x: auto;
-  overscroll-behavior-x: contain;
-  scrollbar-width: thin;
-}
-.note-zoom.zoomed > .editor-content {
-  width: calc(var(--note-zoom, 1) * 100%);
+.document-column.zoomed .note-head,
+.document-column.zoomed .note-zoom {
+  width: var(--note-page);
   zoom: var(--note-zoom, 1);
+}
+/* What is not the note is as wide as the window lets it be, and stays there
+   while the note is moved sideways under it. */
+.document-column.zoomed .note-find-place {
+  left: 0;
+  width: var(--note-column);
+}
+.document-column.zoomed .editor-toolbar {
+  --bar-width: min(
+    var(--note-column) - 2 * (var(--note-side) - var(--bar-over)),
+    var(--note-measure) + 2 * var(--bar-over)
+  );
+  left: calc((var(--note-column) - var(--bar-width)) / 2);
+  width: var(--bar-width);
+  margin-left: 0;
+  align-self: flex-start;
 }
 .zoom-chip {
   position: sticky;
+  right: 14px;
   bottom: 14px;
   z-index: 9;
   display: inline-flex;
   align-items: center;
   align-self: flex-end;
+  flex: none;
   gap: 4px;
-  margin-top: -34px;
+  margin: -34px 14px 0 0;
   padding: 5px 8px 5px 11px;
   border: 1px solid var(--soft-line);
   border-radius: 999px;
@@ -6018,6 +6175,254 @@ span.stack-toggle {
   }
 }
 
+/* How many notes were written when. The bars lie on their side, so that
+   there can be as many of them as there are days: the list of them scrolls
+   under the numbers their lengths are read from. */
+.timeline-tools {
+  gap: 16px;
+}
+.timeline-choices {
+  flex-wrap: wrap;
+  gap: 8px 16px;
+}
+.segments {
+  display: inline-flex;
+  max-width: 100%;
+  padding: 2px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--panel);
+}
+.segments label {
+  position: relative;
+  cursor: pointer;
+}
+.segments input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+.segments span {
+  display: block;
+  padding: 4px 11px;
+  border-radius: 5px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.5;
+  white-space: nowrap;
+}
+.segments input:checked + span {
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+  font-weight: 600;
+}
+.segments input:focus-visible + span {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.timeline-stage {
+  position: relative;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+.timeline-stage .filter-panel {
+  right: auto;
+  width: min(420px, calc(100% - 24px));
+}
+.timeline-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  min-height: 26px;
+  margin: 0 22px 8px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.timeline-summary strong {
+  color: var(--ink);
+}
+.timeline-only {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  border-radius: 12px;
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+  font-size: 12px;
+}
+.timeline-only svg {
+  width: 12px;
+  height: 12px;
+}
+.timeline-chart {
+  --bar: #a75a2f;
+  --names: 92px;
+  --numbers: 58px;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  max-width: 1100px;
+  margin: 0 12px;
+}
+.timeline-chart.by-year {
+  --names: 48px;
+}
+.timeline-chart.by-day {
+  --names: 128px;
+}
+:root[data-theme='dark'] .timeline-chart {
+  --bar: #c4764c;
+}
+@media (prefers-color-scheme: dark) {
+  :root[data-theme='system'] .timeline-chart {
+    --bar: #c4764c;
+  }
+}
+/* The numbers, the lines under them and the bars have the same room, also
+   where a scroll bar takes some of it. */
+.timeline-axis,
+.timeline-lines,
+.timeline-bars {
+  padding: 0 10px;
+  scrollbar-gutter: stable;
+  scrollbar-width: thin;
+  scrollbar-color: var(--line) transparent;
+}
+.timeline-axis,
+.timeline-lines {
+  overflow: hidden;
+}
+.timeline-axis {
+  height: 20px;
+  border-bottom: 1px solid var(--line);
+}
+.timeline-axis > div,
+.timeline-lines > div {
+  position: relative;
+  height: 100%;
+  margin: 0 var(--numbers) 0 calc(var(--names) + 10px);
+}
+.timeline-axis span {
+  position: absolute;
+  color: var(--faint);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  transform: translateX(-50%);
+}
+.timeline-frame {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+}
+.timeline-lines {
+  position: absolute;
+  inset: 0;
+}
+.timeline-lines i {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: var(--soft-line);
+}
+.timeline-lines i:first-child {
+  background: var(--line);
+}
+.timeline-bars {
+  position: relative;
+  height: 100%;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  touch-action: pan-x pan-y;
+}
+.timeline-row {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+}
+.timeline-row button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  border-radius: 6px;
+  text-align: left;
+}
+.timeline-row button:hover:enabled {
+  background: color-mix(in srgb, var(--accent-soft) 60%, transparent);
+}
+.timeline-row button:focus-visible {
+  outline-offset: -2px;
+}
+.timeline-row button:disabled {
+  cursor: default;
+}
+.timeline-label {
+  flex: none;
+  width: var(--names);
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.timeline-track {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  min-width: 0;
+  margin-right: var(--numbers);
+}
+.timeline-track i {
+  flex: none;
+  min-width: 2px;
+  height: 18px;
+  border-radius: 0 4px 4px 0;
+  background: var(--bar);
+}
+.timeline-track b {
+  flex: none;
+  padding-left: 7px;
+  color: var(--ink);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  font-weight: 500;
+}
+.timeline-row button:disabled b {
+  color: var(--faint);
+}
+@media (max-width: 760px) {
+  .timeline-chart {
+    --numbers: 46px;
+    margin: 0 4px;
+  }
+  .timeline-summary {
+    margin: 0 14px 6px;
+  }
+}
+@media (pointer: coarse) {
+  .segments span {
+    padding: 8px 10px;
+  }
+  .filters-button {
+    min-height: 40px;
+    font-size: 13px;
+  }
+}
+
 /* The picture of the notes that are joined by links. It has the frame of
    the screens of notebooks and of tags; under the heading, all the room is
    the picture's, and what is said of a chosen note lies over a part of it. */
@@ -6345,5 +6750,229 @@ span.stack-toggle {
   }
   .graph-found button {
     min-height: 44px;
+  }
+}
+
+/* A field to type a name in, with the names there are under it. */
+.suggest-field {
+  position: relative;
+  display: block;
+  min-width: 0;
+}
+.suggest-field > input {
+  width: 100%;
+}
+.note-tags .suggest-field {
+  display: flex;
+  flex: 1;
+  align-self: stretch;
+  min-width: 96px;
+}
+.suggestions {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  /* Over the note's toolbar, which stays in sight while the note moves. */
+  z-index: 20;
+  width: max-content;
+  min-width: min(100%, 220px);
+  max-width: min(340px, 100%);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 5px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--panel-strong);
+  box-shadow: var(--shadow);
+  color: var(--ink);
+  scrollbar-width: thin;
+}
+.suggestions.above {
+  top: auto;
+  bottom: calc(100% + 4px);
+}
+.suggestions [role='option'] {
+  padding: 6px 9px;
+  border-radius: 6px;
+  cursor: pointer;
+  font-size: 13px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+.suggestions [role='option']:hover,
+.suggestions [role='option'].at {
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+}
+.suggestions > p {
+  margin: 4px 9px 5px;
+  color: var(--faint);
+  font-size: 12px;
+}
+@media (pointer: coarse) {
+  .suggestions [role='option'] {
+    padding: 10px 11px;
+    font-size: 14px;
+  }
+}
+
+/* The headings of a note at its edge: under a finger they are listed beside
+   the handle the note is scrolled by, and with a mouse beside the marks
+   that stand for them. */
+.note-outline {
+  position: absolute;
+  inset: 0 0 0 auto;
+  z-index: 30;
+  width: 0;
+}
+.note-outline .list-scroller {
+  z-index: 1;
+}
+.note-outline .list-scroller:has(.note-outline-tab) {
+  width: 48px;
+}
+/* The handle of a note with headings: a tab at the edge, with a line for
+   each of the headings near by. */
+.note-outline-tab {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  justify-content: center;
+  gap: 5px;
+  width: 38px;
+  padding-right: 8px;
+  border: 1px solid var(--line);
+  border-right: 0;
+  border-radius: 26px 0 0 26px;
+  background: var(--panel-strong);
+  box-shadow: 0 2px 10px rgb(0 0 0 / 14%);
+}
+.note-outline-tab i {
+  flex: none;
+  width: 18px;
+  height: 2px;
+  border-radius: 1px;
+  background: color-mix(in srgb, var(--ink) 42%, transparent);
+}
+.note-outline-tab i.level-2 {
+  width: 14px;
+}
+.note-outline-tab i:is(.level-3, .level-4) {
+  width: 10px;
+}
+.note-outline-tab i.at {
+  background: var(--accent);
+}
+.list-scroller.dragging .note-outline-tab {
+  border-color: var(--accent);
+}
+.note-outline-marks {
+  position: absolute;
+  top: 50%;
+  right: 13px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 7px;
+  max-height: 70%;
+  padding: 9px 5px;
+  overflow: hidden;
+  border-radius: 8px;
+  transform: translateY(-50%);
+}
+.note-outline-marks i {
+  flex: none;
+  width: 14px;
+  height: 2px;
+  border-radius: 1px;
+  background: color-mix(in srgb, var(--ink) 26%, transparent);
+}
+.note-outline-marks i.level-2 {
+  width: 11px;
+}
+.note-outline-marks i.level-3 {
+  width: 8px;
+}
+.note-outline-marks i.level-4 {
+  width: 6px;
+}
+.note-outline-marks i.at {
+  background: var(--accent);
+}
+/* The list is in the middle of the height there is, wherever the handle is:
+   it does not move while the handle does. */
+.note-outline-list {
+  position: absolute;
+  top: 8px;
+  right: 34px;
+  bottom: 8px;
+  display: flex;
+  align-items: center;
+  pointer-events: none;
+}
+.note-outline-list ol {
+  width: max-content;
+  max-width: min(300px, 68vw);
+  max-height: 100%;
+  margin: 0;
+  padding: 6px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  background: var(--panel-strong);
+  box-shadow: var(--shadow);
+  list-style: none;
+  pointer-events: auto;
+  scrollbar-width: thin;
+}
+@media (pointer: coarse) {
+  .note-outline-list {
+    right: 52px;
+    display: block;
+  }
+  .note-outline-list ol {
+    position: absolute;
+    right: 0;
+  }
+}
+.note-outline-list button {
+  display: block;
+  width: 100%;
+  padding: 5px 10px;
+  border-radius: 6px;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+  text-align: left;
+}
+.note-outline-list button.level-1 {
+  color: var(--ink);
+  font-size: 14px;
+  font-weight: 650;
+}
+.note-outline-list button.level-2 {
+  padding-left: 20px;
+}
+.note-outline-list button.level-3 {
+  padding-left: 32px;
+  font-size: 12.5px;
+}
+.note-outline-list button.level-4 {
+  padding-left: 44px;
+  font-size: 12px;
+}
+.note-outline-list button:hover {
+  background: var(--bg);
+}
+.note-outline-list button.at {
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+}
+@media (pointer: coarse) {
+  .note-outline-list button {
+    padding-top: 8px;
+    padding-bottom: 8px;
   }
 }

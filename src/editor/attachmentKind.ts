@@ -19,7 +19,7 @@ const SAYS_NOTHING = new Set([
   'application/x-download',
 ]);
 
-const PICTURE_ENDINGS = new Set(['png', 'jpg', 'jpeg', 'gif', 'webp', 'avif', 'bmp', 'svg']);
+const PICTURE_ENDINGS = new Set(['png', 'jpg', 'jpeg', 'gif', 'webp', 'avif', 'bmp', 'svg', 'heic', 'heif']);
 const ARCHIVE_TYPES = new Set([
   'application/zip',
   'application/x-zip-compressed',

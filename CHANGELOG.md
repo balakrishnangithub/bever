@@ -1,5 +1,49 @@
 # Changelog
 
+## 1.12.0 — 2026-12-25
+
+Notes can be counted by when they were written, a note to link to can be looked for with everything the list of notes can be searched and filtered with, and photos in HEIF are shown. All notes of a long list can be selected at once. On a telephone, a note is made larger from edge to edge, and the handle it is scrolled by shows its headings.
+
+### Added
+
+- **Timeline: how many notes were written when.** A new screen beside **Linked notes** with a bar for each month of the year (January to December, all years together), each day of the week, each year, each month, or each day. The date counted by is that of creation or of the last change; the bars go from the newest, from the oldest, or from the most notes; and the same search and filters as in the list of notes narrow what is counted, with the notebook among them. A bar of a year, a month or a day lists its notes when it is pressed, and Back returns to the chart as it was left. A bar of a month of the year shows that month year by year, and one of a weekday its days. The library counts once, by day, and only the bars in view are drawn: five thousand notes over twelve years, which is some 3,500 days, are counted in about 20 ms.
+- **The note to link to is looked for with search, filters and the whole library.** **Link to a note** listed the first twelve notes a word was found in. It now lists every note there is, or every one found, by what the search box of the list understands and by the same filters, with the notebook, the date and the place the words were found in; the arrow keys go through them and Enter chooses. Words that are selected in the note are what is looked for first.
+- **Photos in HEIF (`.heic`, `.heif`)**, which telephones write when they are set to save space, are shown in a note, in the list, and large; text in them is recognized where that is supported. The file that was added stays the file that is kept, synchronized, exported and shared, to the last byte: a JPEG is made of it only to be shown, on the device, and is not part of the library. The decoder is `heif-oxide`, with `rust_h265` for the picture itself, both written in Rust. What it does not read (a sequence of pictures, pictures with 4:2:2 colour, more than 100 megapixels without a small picture inside) is an attachment as before.
+- **The headings of a note at its edge.** In a note with headings, the handle it is scrolled by on a telephone is a tab with a few lines on it, one for each heading near by. While it is held, the note's headings are listed beside it, each set in by its size, and the one the note is at is marked as it moves. Pressed without being moved, the handle leaves the list open, and a heading pressed in it is gone to. With a mouse, small marks at the edge of the note stand for the headings, and the list opens over them.
+
+### Changed
+
+- **A note that is made larger is larger as a whole.** The text grew inside a frame that stayed: the margins at its sides, its title and its tags kept their size, and the text was cut off at the margins. Title, tags, margins and text now grow together, and the note moved sideways has the window from edge to edge. The buttons over the text keep their size and their place.
+- The names offered while a tag is typed, and while a notebook is named on import, are a list of Bever's own.
+
+### Fixed
+
+- **Selecting all notes selected only those that were loaded**, a hundred or so of a list of thousands, and more as it was scrolled. It now selects every note listed, without loading them; a note can be taken out again, and a selection that is searched further is what is left of it. The buttons wait while thousands of notes are changed, and say so.
+- **The handle of the list said “4,842 of 4,845” at the very end.** It counted the note at the top of the window, and the last ones are under it. It now says the first at the top and the last at the end.
+- **On Android, the names offered for a tag were drawn wrongly from the second letter on.** They were the WebView's own list, over the keyboard's changes of the window.
+- On a dark screen, text highlighted in one of Evernote's pale colours was light on light and could not be read.
+
+- Two tools Bever is built and tested with, `vite` and `parse5`, are brought to versions without a known weakness. Neither is part of the application.
+
+### Compatibility
+
+Nothing changes in a library or in the folder of a storage. An earlier version shows a photo in HEIF as an attachment, as before.
+
+### What was verified
+
+- The interface's tests (356), the core's (242, and 13 round trips) and the shell's (29).
+- **The browser check**, in windows of a computer's and of a telephone's size, with a step for each of the changes above.
+- **The built Windows application**: 35 checks, among them a photo in HEIF that is shown in its colours and kept to the byte, and 24 of synchronization.
+- **On a telephone (Galaxy S23 Ultra, Android 17)**, in a test application of its own with a made-up library of 4,842 notes: all of them selected 0.2 s after the press and pinned in 0.7 s; the handle of the list ends at the last note; the timeline drawn 0.6 s after the press and moved at 120 frames a second; a tag typed letter by letter on the telephone's own keyboard; three photos in HEIF of 1 to 12 megapixels shown; a note made larger from edge to edge; nine headings gone through by the handle; a note found and linked to. **Share…**, new in 1.11.0 and not tried on a device then, opens Android's sheet.
+
+- **Damaged photos**: some 70,000 files made by damaging four photos in HEIF at random were given to the decoder. None made it fail in a way that would close the application, and none took longer than a tenth of a second.
+
+### Not verified
+
+- A photo taken by the telephone itself in its high efficiency setting: the photos tried were public samples of other telephones.
+- The recognition of text in a photo in HEIF, beyond that such a photo is handed to it.
+- A tablet.
+
 ## 1.11.0 — 2026-12-12
 
 Three things that were asked for after 1.10.0: the heading of a section beside the notes stays at the top while the section is gone through, a long name goes on in the next line on a computer as it does on a telephone, and an attachment can be shared on Android.

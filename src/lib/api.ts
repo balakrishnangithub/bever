@@ -2,13 +2,16 @@ import { invoke } from '@tauri-apps/api/core';
 
 import type {
   AppInfo,
+  DayCount,
   EvernoteAccount,
   EvernoteImportReport,
   ExportScope,
   ImportOutcome,
   ImportRequest,
   LinkGraph,
+  ListedNote,
   Note,
+  NoteDate,
   NoteFilter,
   NoteOrganizationAction,
   NotePage,
@@ -45,6 +48,13 @@ export interface BeverApi {
    * of them has is left out.
    */
   listingTags: (filter: NoteFilter) => Promise<Record<string, number>>;
+  /** Every note of the listing `filter` gives, whatever page it asks for, in no order. */
+  listedNotes: (filter: NoteFilter) => Promise<ListedNote[]>;
+  /**
+   * How many notes of the listing `filter` gives were made, or last
+   * changed, on each day that has one, the earliest day first.
+   */
+  notesByDay: (filter: NoteFilter, date: NoteDate) => Promise<DayCount[]>;
   getNote: (id: string) => Promise<Note>;
   /** The titles of the notes with these ids, by id; an id that is no note's is left out. */
   noteTitles: (ids: string[]) => Promise<Record<string, string>>;
@@ -185,6 +195,8 @@ const tauriApi: BeverApi = {
   bootstrap: () => invoke('bootstrap'),
   listNotes: (filter) => invoke('list_notes', { filter }),
   listingTags: (filter) => invoke('listing_tags', { filter }),
+  listedNotes: (filter) => invoke('listed_notes', { filter }),
+  notesByDay: (filter, date) => invoke('notes_by_day', { filter, date }),
   getNote: (id) => invoke('get_note', { id }),
   noteTitles: (ids) => invoke('note_titles', { ids }),
   linkGraph: () => invoke('link_graph'),

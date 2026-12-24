@@ -15,6 +15,7 @@
 // import_enex example, since the import dialog is a native file picker) and
 // the checks run against a real library.
 import { execFileSync, spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import {
   existsSync,
   mkdirSync,
@@ -1059,6 +1060,95 @@ try {
   await expect(picture.locator('.graph-stage')).toContainText('No note leads to another yet');
   await picture.getByLabel('Back to notes').click();
   check('a note put in the trash is no longer in the picture');
+
+  // A photo as telephones write them, which the window cannot draw: it is
+  // shown as a JPEG made of it, and the file that is kept is the photo.
+  const photo = readFileSync(join(root, 'crates/bever-core/tests/fixtures/quadrants.heic'));
+  await page.locator('.new-note-button').click();
+  await expect(page.getByLabel('Note title')).toHaveValue('');
+  await page.getByLabel('Note title').fill('A photo of a telephone');
+  await page.locator('.note-prose').click();
+  await page.locator('.note-prose').evaluate((element, encoded) => {
+    const bytes = Uint8Array.from(atob(encoded), (character) => character.charCodeAt(0));
+    const transfer = new DataTransfer();
+    transfer.items.add(new File([bytes], 'quadrants.heic', { type: 'image/heic' }));
+    element.dispatchEvent(
+      new ClipboardEvent('paste', { clipboardData: transfer, bubbles: true, cancelable: true }),
+    );
+  }, photo.toString('base64'));
+  const shownPhoto = page.locator('.note-prose .attachment-image img');
+  await expect(shownPhoto).toHaveCount(1, { timeout: 15000 });
+  await expect
+    .poll(() => shownPhoto.evaluate((element) => [element.naturalWidth, element.naturalHeight]), {
+      timeout: 15000,
+    })
+    .toEqual([96, 64]);
+  const seen = await page.evaluate(
+    async (url) => {
+      const answer = await fetch(url);
+      const picture = await createImageBitmap(await answer.blob());
+      const canvas = new OffscreenCanvas(picture.width, picture.height);
+      const context = canvas.getContext('2d');
+      context.drawImage(picture, 0, 0);
+      const at = (x, y) => [...context.getImageData(x, y, 1, 1).data.slice(0, 3)];
+      return {
+        type: answer.headers.get('content-type'),
+        corners: [at(20, 14), at(76, 14), at(20, 50), at(76, 50)].map(([red, green, blue]) =>
+          [red, green, blue].map((part) => (part > 128 ? 1 : 0)).join(''),
+        ),
+      };
+    },
+    await shownPhoto.getAttribute('src'),
+  );
+  expect(seen).toEqual({ type: 'image/jpeg', corners: ['100', '010', '001', '111'] });
+  const kept = createHash('sha256').update(photo).digest('hex');
+  const photoFile = readdirSync(join(dataDirectory, 'blobs'), { recursive: true, withFileTypes: true }).find(
+    (entry) => entry.isFile() && entry.name === kept,
+  );
+  expect(photoFile, 'the photo is stored under its own hash').toBeTruthy();
+  expect(readFileSync(join(photoFile.parentPath, photoFile.name)).equals(photo)).toBe(true);
+  await expect(page.getByText('Saved locally', { exact: true })).toBeVisible({ timeout: 15000 });
+  check('a photo in HEIF is shown, and kept as the file it is');
+
+  // Every note is counted once by the timeline, whatever it is counted by,
+  // and one press selects them all.
+  await page
+    .locator('.primary-nav')
+    .getByRole('button', { name: /All notes/ })
+    .click();
+  const allNotes = Number((await page.locator('.notes-header h1 span').innerText()).replace(/\D/g, ''));
+  await page.locator('.primary-nav').getByRole('button', { name: 'Timeline', exact: true }).click();
+  const timeline = page.getByRole('main', { name: 'Timeline' });
+  for (const [by, bars] of [
+    ['By month of the year, all years together', 12],
+    ['By day of the week', 7],
+    ['Year by year', null],
+  ]) {
+    await timeline.getByRole('radio', { name: by }).check({ force: true });
+    if (bars) await expect(timeline.locator('.timeline-row')).toHaveCount(bars);
+    await expect
+      .poll(async () =>
+        (await timeline.locator('.timeline-row b').allInnerTexts()).reduce(
+          (sum, text) => sum + Number(text.replace(/\D/g, '')),
+          0,
+        ),
+      )
+      .toBe(allNotes);
+  }
+  await timeline.locator('.timeline-row button:enabled').first().click();
+  await expect(timeline).toHaveCount(0);
+  await page.getByLabel('Select A photo of a telephone', { exact: true }).check();
+  await page
+    .locator('.primary-nav')
+    .getByRole('button', { name: /All notes/ })
+    .click();
+  await page.locator('.note-select input').first().check();
+  await page.getByLabel('Select all notes listed').click();
+  await expect(page.locator('.bulk-toolbar')).toContainText(
+    `${allNotes.toLocaleString('en-US')} selected: all`,
+  );
+  await page.getByLabel('Clear note selection').click();
+  check('the timeline counts every note once and lists those of a year, and one press selects all');
 
   // Removing all data, for a clean uninstall: the library's files go, the
   // application ends, and the next start finds nothing of the old library.

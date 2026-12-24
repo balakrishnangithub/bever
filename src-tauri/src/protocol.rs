@@ -8,6 +8,7 @@
 //! of a picture, for the list of notes.
 use std::io::{Read, Seek, SeekFrom};
 
+use bever_core::picture::{is_heif, HEAD_BYTES};
 use percent_encoding::percent_decode_str;
 use tauri::{
     http::{header, Request, Response, StatusCode},
@@ -43,21 +44,7 @@ fn respond(app: &AppHandle, request: &Request<Vec<u8>>) -> Response<Vec<u8>> {
     };
     if small {
         return match state.library.thumbnail(&resource.sha256) {
-            Ok(picture) => Response::builder()
-                .status(StatusCode::OK)
-                .header(header::CONTENT_TYPE, "image/jpeg")
-                .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
-                .header(
-                    header::CONTENT_SECURITY_POLICY,
-                    "default-src 'none'; sandbox",
-                )
-                .header(header::X_CONTENT_TYPE_OPTIONS, "nosniff")
-                .header(
-                    header::CACHE_CONTROL,
-                    "private, max-age=31536000, immutable",
-                )
-                .body(picture)
-                .expect("valid thumbnail response"),
+            Ok(picture) => jpeg(picture),
             Err(_) => plain(StatusCode::NOT_FOUND, "no thumbnail for this attachment"),
         };
     }
@@ -68,13 +55,28 @@ fn respond(app: &AppHandle, request: &Request<Vec<u8>>) -> Response<Vec<u8>> {
     // A picture saved from the web is often stored as "a file" and no more.
     // The page shows it by its name; it is told here what it is, since the
     // page is not let guess (`nosniff`, below).
-    let mime = if says_nothing(&resource.mime) {
-        let mut head = Vec::with_capacity(HEAD_BYTES as usize);
-        let _ = (&mut file).take(HEAD_BYTES).read_to_end(&mut head);
-        picture_type(&head).map_or_else(|| resource.mime.clone(), str::to_owned)
-    } else {
-        resource.mime.clone()
-    };
+    let unknown = says_nothing(&resource.mime);
+    let mut mime = resource.mime.clone();
+    if unknown || resource.mime.to_ascii_lowercase().starts_with("image/") {
+        let mut head = Vec::with_capacity(HEAD_BYTES);
+        let _ = (&mut file).take(HEAD_BYTES as u64).read_to_end(&mut head);
+        // A phone's photograph in the HEIF format, which no page can draw,
+        // is given to it as a JPEG. The file stays what it is.
+        if is_heif(&head) {
+            return match state.library.shown_picture(&resource.sha256) {
+                Ok(picture) => jpeg(picture),
+                Err(_) => plain(
+                    StatusCode::UNSUPPORTED_MEDIA_TYPE,
+                    "this photograph cannot be shown",
+                ),
+            };
+        }
+        if unknown {
+            if let Some(found) = picture_type(&head) {
+                found.clone_into(&mut mime);
+            }
+        }
+    }
     let requested = request
         .headers()
         .get(header::RANGE)
@@ -134,8 +136,24 @@ fn respond(app: &AppHandle, request: &Request<Vec<u8>>) -> Response<Vec<u8>> {
     response.body(bytes).expect("valid attachment response")
 }
 
-/// How much of a file's beginning is looked at to tell what picture it is.
-const HEAD_BYTES: u64 = 512;
+/// A picture that was made here of an attachment.
+fn jpeg(picture: Vec<u8>) -> Response<Vec<u8>> {
+    Response::builder()
+        .status(StatusCode::OK)
+        .header(header::CONTENT_TYPE, "image/jpeg")
+        .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
+        .header(
+            header::CONTENT_SECURITY_POLICY,
+            "default-src 'none'; sandbox",
+        )
+        .header(header::X_CONTENT_TYPE_OPTIONS, "nosniff")
+        .header(
+            header::CACHE_CONTROL,
+            "private, max-age=31536000, immutable",
+        )
+        .body(picture)
+        .expect("valid picture response")
+}
 
 /// Whether a type says no more than that the attachment is a file.
 fn says_nothing(mime: &str) -> bool {

@@ -224,6 +224,24 @@ export interface NoteFilter {
   offset: number;
 }
 
+/** A note of a listing, by what is needed to act on it with others. */
+export interface ListedNote {
+  id: string;
+  /** Pinned to the notebook it is in. */
+  pinned: boolean;
+  trashed: boolean;
+}
+
+/** Which of a note's two dates is meant. */
+export type NoteDate = 'created' | 'updated';
+
+/** How many notes there are on a day. */
+export interface DayCount {
+  /** The day as `2026-12-24`, in this device's own time. */
+  day: string;
+  notes: number;
+}
+
 /** Notes fetched per request; more load as the list is scrolled. */
 export const PAGE_SIZE = 100;
 

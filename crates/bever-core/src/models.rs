@@ -143,6 +143,34 @@ pub struct NotePage {
     pub corrected: Option<String>,
 }
 
+/// A note of a listing, by what is needed to act on it with others.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ListedNote {
+    pub id: String,
+    /// Pinned to the notebook it is in.
+    pub pinned: bool,
+    pub trashed: bool,
+}
+
+/// Which of a note's two dates is meant.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, Default, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum NoteDate {
+    #[default]
+    Created,
+    Updated,
+}
+
+/// How many notes there are on a day.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct DayCount {
+    /// The day as `2026-12-24`.
+    pub day: String,
+    pub notes: u64,
+}
+
 /// Note counts for navigation. Kept apart from [`LibrarySnapshot`] so that
 /// creating or trashing notes never changes the synchronized metadata hash.
 #[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]

@@ -12,6 +12,7 @@ import { NoteWorkspace } from './components/NoteWorkspace';
 import { Organizer } from './components/Organizer';
 import { SettingsDialog } from './components/SettingsDialog';
 import { Sidebar } from './components/Sidebar';
+import { TimelineScreen } from './components/Timeline';
 import { api, isAndroid, isNative } from './lib/api';
 import { backStack } from './lib/backStack';
 import { editorSession } from './lib/editorSession';
@@ -281,6 +282,8 @@ export function App() {
       </ErrorBoundary>
       {organizing === 'links' ? (
         <LinkGraphScreen onClose={() => showScreen(null)} />
+      ) : organizing === 'timeline' ? (
+        <TimelineScreen onClose={() => showScreen(null)} />
       ) : (
         organizing && <Organizer key={organizing} kind={organizing} onClose={() => showScreen(null)} />
       )}

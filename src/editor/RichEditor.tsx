@@ -1,17 +1,15 @@
-import { EditorContent, useEditor } from '@tiptap/react';
+import { EditorContent, useEditor, type Editor } from '@tiptap/react';
 import { ChevronDown, ChevronUp, X } from 'lucide-react';
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 
-import { api } from '../lib/api';
 import { dialogs } from '../lib/dialogs';
 import { withLinkTitles } from '../lib/noteLinks';
 import { withBlockStyles } from './blockStyles';
 import { onWindowShortened } from '../lib/windowHeight';
 import { useBackCloses } from '../lib/useBackCloses';
-import { useModalFocus } from '../lib/useModalFocus';
 import { useLibraryStore } from '../store/useLibraryStore';
-import { emptyFilter, type Note, type NoteSummary, type Resource } from '../types';
+import type { Note, Resource } from '../types';
 import { EditorToolbar } from './EditorToolbar';
 import { createExtensions } from './extensions';
 import { faceOf } from './face';
@@ -20,8 +18,8 @@ import { withDrawnSize } from './imageLayout';
 import type { SketchSize } from './SketchEditor';
 import { LinkBubble, type LinkTarget } from './LinkBubble';
 import { ANNOTATE_EVENT, THUMBNAIL_EVENT, type AnnotationRequest } from './nodeViews';
+import { NoteLinkDialog } from './NoteLinkDialog';
 import { noteFindState, updateNoteFind, type PictureTexts } from './noteFind';
-import { useNoteZoom } from './noteZoom';
 import { hasInk, pngSize } from './pngChunks';
 import type { FindTerm } from './recognition';
 import { noteHtml } from './serialize';
@@ -32,6 +30,13 @@ const ImageAnnotator = lazy(() =>
 const SketchEditor = lazy(() =>
   import('./SketchEditor').then((module) => ({ default: module.SketchEditor })),
 );
+
+/** The words selected, where they may be the name of a note. */
+function wantedOf(editor: Editor): string {
+  const { from, to } = editor.state.selection;
+  const words = editor.state.doc.textBetween(from, to, ' ').trim();
+  return words.length <= 100 ? words : '';
+}
 
 /** Largest file accepted from the clipboard or a drop; see `attach_bytes`. */
 const MAX_INLINE_BYTES = 100 * 1024 * 1024;
@@ -93,7 +98,6 @@ export function RichEditor({
   // seen. While the document has that face, the note is that page, however
   // many times the editor says that something happened to it.
   const shown = useRef<{ html: string; face: string } | null>(null);
-  const { frame: zoomFrame, zoom, reset: resetZoom } = useNoteZoom();
 
   // The editor is created once per note, so its event handlers reach the
   // current callbacks through this object rather than capturing old ones.
@@ -223,11 +227,13 @@ export function RichEditor({
       fetch(request.url)
         .then((response) => {
           if (!response.ok) throw new Error('The picture could not be read.');
-          return response.arrayBuffer();
+          return response.blob();
         })
-        .then((buffer) => {
-          const bytes = new Uint8Array(buffer);
-          setAnnotating({ ...request, bytes, sketch: hasInk(bytes) });
+        .then(async (picture) => {
+          const bytes = new Uint8Array(await picture.arrayBuffer());
+          // What came may be another type than the attachment is: a phone's
+          // photograph (HEIF) comes as the JPEG it is shown by.
+          setAnnotating({ ...request, mime: picture.type || request.mime, bytes, sketch: hasInk(bytes) });
         })
         .catch(showError);
     };
@@ -505,20 +511,9 @@ export function RichEditor({
         />
       )}
       {findOpen && (findPlace ? createPortal(findBar, findPlace) : findBar)}
-      <div className="note-zoom" ref={zoomFrame}>
+      <div className="note-zoom">
         <EditorContent editor={editor} className="editor-content" />
       </div>
-      {zoom > 1 && (
-        <button
-          className="zoom-chip"
-          onClick={resetZoom}
-          title="Show the note at its own size again"
-          aria-label={`Zoomed to ${Math.round(zoom * 100)}%. Show the note at its own size again`}
-        >
-          {Math.round(zoom * 100)}%
-          <X />
-        </button>
-      )}
       {annotating && (
         <Suspense fallback={null}>
           {annotating.sketch ? (
@@ -577,8 +572,9 @@ export function RichEditor({
         />
       )}
       {linkDialog && (
-        <InternalLinkDialog
+        <NoteLinkDialog
           currentNoteId={note.id}
+          wanted={editor.isActive('link') ? '' : wantedOf(editor)}
           onClose={() => setLinkDialog(false)}
           onChoose={(target) => {
             const href = `bever://note/${target.id}`;
@@ -601,84 +597,6 @@ export function RichEditor({
           }}
         />
       )}
-    </div>
-  );
-}
-
-/** Finds a note anywhere in the library to link to. */
-function InternalLinkDialog({
-  currentNoteId,
-  onChoose,
-  onClose,
-}: {
-  currentNoteId: string;
-  onChoose: (note: NoteSummary) => void;
-  onClose: () => void;
-}) {
-  const modalFocus = useModalFocus<HTMLElement>();
-  const [query, setQuery] = useState('');
-  const [matches, setMatches] = useState<NoteSummary[] | null>(null);
-
-  useEffect(() => {
-    let current = true;
-    const timer = window.setTimeout(() => {
-      api
-        .listNotes({ ...emptyFilter, query, sort: query ? 'relevance' : 'updatedDesc', limit: 13 })
-        .then((page) => {
-          if (current) setMatches(page.notes.filter((item) => item.id !== currentNoteId).slice(0, 12));
-        })
-        // A half-typed operator is not worth an error; keep the last results.
-        .catch(() => undefined);
-    }, 140);
-    return () => {
-      current = false;
-      window.clearTimeout(timer);
-    };
-  }, [query, currentNoteId]);
-
-  return (
-    <div className="modal-backdrop" role="presentation" onMouseDown={onClose}>
-      <section
-        ref={modalFocus}
-        className="modal link-modal"
-        role="dialog"
-        aria-modal="true"
-        aria-label="Link to a note"
-        onMouseDown={(event) => event.stopPropagation()}
-        onKeyDown={(event) => {
-          if (event.key === 'Escape') {
-            event.preventDefault();
-            event.stopPropagation();
-            onClose();
-          }
-        }}
-      >
-        <header>
-          <div>
-            <p className="eyebrow">Internal link</p>
-            <h2>Link to a note</h2>
-          </div>
-          <button className="icon-button" onClick={onClose} aria-label="Close">
-            <X />
-          </button>
-        </header>
-        <input
-          autoFocus
-          aria-label="Search notes to link"
-          placeholder="Search your notes…"
-          value={query}
-          onChange={(event) => setQuery(event.target.value)}
-        />
-        <div className="link-results">
-          {matches?.map((item) => (
-            <button key={item.id} onClick={() => onChoose(item)}>
-              <strong>{item.title || 'Untitled'}</strong>
-              <span>{item.notebookName}</span>
-            </button>
-          ))}
-          {matches?.length === 0 && <p>No matching notes.</p>}
-        </div>
-      </section>
     </div>
   );
 }

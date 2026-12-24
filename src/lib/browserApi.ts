@@ -1,9 +1,11 @@
 import type {
+  DayCount,
   EvernoteAccount,
   ImportOutcome,
   LibrarySnapshot,
   LinkGraph,
   Note,
+  NoteDate,
   NoteFilter,
   NoteOrganizationAction,
   NotePage,
@@ -467,9 +469,13 @@ if (new URLSearchParams(window.location.search).has('demoClip')) {
   });
 }
 
-// `?demoMany=1500` adds that many notes, for a list far longer than a window.
+// `?demoMany=1500` adds that many notes, for a list far longer than a window;
+// with `&demoYears=12` they were made over that many years.
 {
   const many = Number(new URLSearchParams(window.location.search).get('demoMany'));
+  const years = Number(new URLSearchParams(window.location.search).get('demoYears'));
+  const age = (index: number) =>
+    years > 0 ? (((index * 7919) % 9973) / 9973) ** 1.5 * years * 365.25 * 86_400_000 : index * 1000;
   for (let index = 1; index <= many; index += 1) {
     addDemo({
       id: `many-${index}`,
@@ -478,8 +484,8 @@ if (new URLSearchParams(window.location.search).has('demoClip')) {
       contentHtml: `<p>Note ${index} of many.</p>`,
       originalEnml: null,
       plainText: `Note ${index} of many.`,
-      createdAt: now - 1_000_000 - index * 1000,
-      updatedAt: now - 1_000_000 - index * 1000,
+      createdAt: now - 1_000_000 - age(index),
+      updatedAt: now - 1_000_000 - age(index),
       deletedAt: null,
       attributes: {},
       evernoteGuid: null,
@@ -1168,6 +1174,13 @@ function listed(filter: NoteFilter): Note[] {
       return filter.tagMatch === 'any' ? filter.tagIds.some(has) : filter.tagIds.every(has);
     })
     .filter((note) => !filter.contains || containsKind(note, filter.contains))
+    .filter(
+      (note) =>
+        note.createdAt >= (filter.createdFrom ?? -Infinity) &&
+        note.createdAt <= (filter.createdTo ?? Infinity) &&
+        note.updatedAt >= (filter.updatedFrom ?? -Infinity) &&
+        note.updatedAt <= (filter.updatedTo ?? Infinity),
+    )
     .filter(matches)
     .sort(order[filter.sort] ?? ((a, b) => b.updatedAt - a.updatedAt || a.id.localeCompare(b.id)));
   // In a notebook, the notes pinned to it come first, the one pinned last
@@ -1191,6 +1204,18 @@ function listingTags(filter: NoteFilter): Record<string, number> {
     }
   }
   return counts;
+}
+
+function notesByDay(filter: NoteFilter, date: NoteDate): DayCount[] {
+  const days = new Map<string, number>();
+  for (const note of listed(filter)) {
+    const time = new Date(date === 'created' ? note.createdAt : note.updatedAt);
+    const day = [time.getFullYear(), time.getMonth() + 1, time.getDate()]
+      .map((part) => String(part).padStart(2, '0'))
+      .join('-');
+    days.set(day, (days.get(day) ?? 0) + 1);
+  }
+  return [...days].map(([day, count]) => ({ day, notes: count })).sort((a, b) => (a.day < b.day ? -1 : 1));
 }
 
 function listNotes(filter: NoteFilter): NotePage {
@@ -1735,6 +1760,10 @@ export const browserApi: BeverApi = {
   bootstrap: demo(overview),
   listNotes: demo(listNotes),
   listingTags: demo(listingTags),
+  listedNotes: demo((filter: NoteFilter) =>
+    listed(filter).map((note) => ({ id: note.id, pinned: isPinned(note), trashed: note.deletedAt !== null })),
+  ),
+  notesByDay: demo(notesByDay),
   getNote: demo((id: string) => structuredClone(requireNote(id))),
   noteTitles: demo((ids: string[]) =>
     Object.fromEntries(ids.flatMap((id) => (notes.has(id) ? [[id, notes.get(id)!.title]] : []))),

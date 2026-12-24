@@ -3,6 +3,7 @@
 
 # Keep generated assets byte-for-byte intact.
 *.png binary
+*.heic binary
 *.ico binary
 *.icns binary
 *.onnx binary

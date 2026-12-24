@@ -11,18 +11,20 @@ type Point = { x: number; y: number };
  * touchpad sends for the same gesture).
  *
  * The lines stay as they are. Nothing is wrapped anew to fit the window:
- * the note becomes wider than its place, and what does not fit is reached
- * by moving it. What was under the fingers, or under the pointer, stays
- * there while the size changes.
+ * the whole page of the note, its title and its margins with it, becomes
+ * wider than the window, and what does not fit is reached by moving it.
+ * The margins are the page's: a note made larger goes to the edges of the
+ * window, and is not seen through a frame that stays where it was. What was
+ * under the fingers, or under the pointer, stays there while the size
+ * changes.
  *
- * `frame` goes on the element the note moves sideways in; the note itself
- * is its first child. Up and down, the note moves with whatever scrolls it
- * already. The size is one visit's: the next note opens at its own size.
+ * `column` goes on the element the note scrolls in. What is made larger in
+ * it are its `.note-head` and `.note-zoom`; the toolbar and the bar to find
+ * by, which are not the note, stay as they are and where they are. The size
+ * is one visit's: the next note opens at its own size.
  */
 export function useNoteZoom() {
-  // The element is there once the editor is, which is after the first
-  // drawing: it is taken when it comes.
-  const [element, frame] = useState<HTMLDivElement | null>(null);
+  const [element, column] = useState<HTMLDivElement | null>(null);
   const [zoom, setZoom] = useState(1);
   const back = useRef<(() => void) | null>(null);
 
@@ -30,34 +32,48 @@ export function useNoteZoom() {
     if (!element) return undefined;
     let current = 1;
 
+    const parts = () => [...element.querySelectorAll<HTMLElement>('.note-head, .note-zoom')];
+    /** Says how wide the page is at its own size, and how wide it is as it is shown. */
+    const measure = () => {
+      const width = element.clientWidth;
+      const first = parts()[0];
+      const most = first ? Number.parseFloat(getComputedStyle(first).maxWidth) : Number.NaN;
+      const page = Number.isFinite(most) ? Math.min(width, most) : width;
+      element.style.setProperty('--note-column', `${width}px`);
+      element.style.setProperty('--note-page', `${page}px`);
+      element.style.setProperty('--note-wide', `${Math.max(width, page * current)}px`);
+    };
     /**
      * Shows the note at `next`, with the point of it that is at `point`
-     * (in the note's own size, from its corner) under `at` on the screen.
+     * (in the part's own size, from its corner) under `at` on the screen.
      */
-    const show = (next: number, point: Point | null, at: Point | null) => {
-      const page = element.firstElementChild;
-      if (!(page instanceof HTMLElement)) return;
+    const show = (next: number, held: { part: HTMLElement; point: Point } | null, at: Point | null) => {
       const size = Math.min(MAX_ZOOM, Math.max(1, next));
       // Almost its own size is its own size.
       const zoomed = size > 1.01;
       current = zoomed ? size : 1;
       element.style.setProperty('--note-zoom', String(current));
       element.classList.toggle('zoomed', zoomed);
+      measure();
       if (!zoomed) element.scrollLeft = 0;
-      if (zoomed && point && at) {
-        const now = page.getBoundingClientRect();
-        element.scrollLeft += now.left + point.x * size - at.x;
-        const upright = scroller(element);
-        if (upright) upright.scrollTop += now.top + point.y * size - at.y;
+      if (held && at) {
+        const now = held.part.getBoundingClientRect();
+        if (zoomed) element.scrollLeft += now.left + held.point.x * current - at.x;
+        element.scrollTop += now.top + held.point.y * current - at.y;
       }
       setZoom(current);
     };
-    /** The point of the note, in its own size, that is at a place on the screen. */
-    const pointAt = (at: Point): Point | null => {
-      const page = element.firstElementChild;
-      if (!(page instanceof HTMLElement)) return null;
-      const box = page.getBoundingClientRect();
-      return { x: (at.x - box.left) / current, y: (at.y - box.top) / current };
+    /** The part of the note that is at a place on the screen, or nearest to it, and the point of it, in its own size. */
+    const holding = (at: Point) => {
+      let nearest: { part: HTMLElement; box: DOMRect; away: number } | null = null;
+      for (const part of parts()) {
+        const box = part.getBoundingClientRect();
+        const away = Math.max(box.top - at.y, at.y - box.bottom, 0);
+        if (!nearest || away < nearest.away) nearest = { part, box, away };
+      }
+      if (!nearest) return null;
+      const { part, box } = nearest;
+      return { part, point: { x: (at.x - box.left) / current, y: (at.y - box.top) / current } };
     };
     const between = (touches: TouchList) => {
       const [one, other] = [touches[0], touches[1]];
@@ -68,13 +84,14 @@ export function useNoteZoom() {
       };
     };
 
-    let pinch: { distance: number; zoom: number; point: Point } | null = null;
+    let pinch: { distance: number; zoom: number; held: { part: HTMLElement; point: Point } } | null = null;
     let drawing = 0;
     let wanted: { zoom: number; at: Point } | null = null;
     const begin = (event: TouchEvent) => {
       const fingers = event.touches.length === 2 ? between(event.touches) : null;
-      const point = fingers && pointAt(fingers.at);
-      pinch = fingers && point && fingers.distance > 0 ? { ...fingers, zoom: current, point } : null;
+      const held = fingers && holding(fingers.at);
+      pinch =
+        fingers && held && fingers.distance > 0 ? { distance: fingers.distance, zoom: current, held } : null;
     };
     const move = (event: TouchEvent) => {
       const fingers = pinch && event.touches.length === 2 ? between(event.touches) : null;
@@ -85,7 +102,7 @@ export function useNoteZoom() {
       // Once for each picture the screen draws, however often fingers report.
       drawing ||= requestAnimationFrame(() => {
         drawing = 0;
-        if (pinch && wanted) show(wanted.zoom, pinch.point, wanted.at);
+        if (pinch && wanted) show(wanted.zoom, pinch.held, wanted.at);
       });
     };
     const end = (event: TouchEvent) => {
@@ -95,17 +112,29 @@ export function useNoteZoom() {
       if (!event.ctrlKey) return;
       event.preventDefault();
       const at = { x: event.clientX, y: event.clientY };
-      show(current * Math.exp(-event.deltaY * 0.0025), pointAt(at), at);
+      show(current * Math.exp(-event.deltaY * 0.0025), holding(at), at);
     };
+    // A tablet that is turned, or a panel that opens beside the note, gives
+    // it another width.
+    const resized = new ResizeObserver(() => {
+      if (current > 1) measure();
+    });
+    resized.observe(element);
     element.addEventListener('touchstart', begin, { passive: true });
     element.addEventListener('touchmove', move, { passive: false });
     element.addEventListener('touchend', end, { passive: true });
     element.addEventListener('touchcancel', end, { passive: true });
     element.addEventListener('wheel', wheel, { passive: false });
-    back.current = () => show(1, null, null);
+    back.current = () => {
+      // What is at the top of the window stays there.
+      const box = element.getBoundingClientRect();
+      const at = { x: box.left, y: box.top + 60 };
+      show(1, holding(at), at);
+    };
     return () => {
       back.current = null;
       cancelAnimationFrame(drawing);
+      resized.disconnect();
       element.removeEventListener('touchstart', begin);
       element.removeEventListener('touchmove', move);
       element.removeEventListener('touchend', end);
@@ -114,14 +143,5 @@ export function useNoteZoom() {
     };
   }, [element]);
 
-  return { frame, zoom, reset: () => back.current?.() };
-}
-
-/** What moves `element` up and down: the nearest thing around it that scrolls. */
-function scroller(element: HTMLElement): HTMLElement | null {
-  for (let around = element.parentElement; around; around = around.parentElement) {
-    const overflow = getComputedStyle(around).overflowY;
-    if (overflow === 'auto' || overflow === 'scroll') return around;
-  }
-  return null;
+  return { column, element, zoom, reset: () => back.current?.() };
 }

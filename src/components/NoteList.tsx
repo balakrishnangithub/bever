@@ -17,13 +17,16 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, useEffect, useRef, useState } from 'react';
 
 import { isNative, thumbnailUrl } from '../lib/api';
 import { dialogs } from '../lib/dialogs';
+import { filterCount } from '../lib/filterCount';
+import { noteDate } from '../lib/noteDate';
 import { snippetParts } from '../lib/snippet';
 import { tagHeading } from '../lib/tagHeading';
 import { useBackCloses } from '../lib/useBackCloses';
+import { useNoteSelection } from '../lib/useNoteSelection';
 import { useLibraryStore } from '../store/useLibraryStore';
 import type { NoteOrganizationAction, NoteSummary } from '../types';
 import { FilterPanel } from './FilterPanel';
@@ -69,9 +72,11 @@ export function NoteList({ onOpenSidebar }: { onOpenSidebar: () => void }) {
   );
 
   const [filtersOpen, setFiltersOpen] = useState(false);
-  const [checkedIds, setCheckedIds] = useState<Set<string>>(new Set());
+  const selection = useNoteSelection();
   const [organizationAction, setOrganizationAction] = useState<NoteOrganizationAction | null>(null);
   const [organizationMessage, setOrganizationMessage] = useState<string | null>(null);
+  /** The selected notes are being changed, which takes a while when they are thousands. */
+  const [acting, setActing] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
   const filtersButton = useRef<HTMLButtonElement>(null);
   /** Closes the filters; the keyboard, if it was in them, is on their button again. */
@@ -103,8 +108,6 @@ export function NoteList({ onOpenSidebar }: { onOpenSidebar: () => void }) {
     return () => window.clearTimeout(timer);
   }, [firstVisible, lastVisible, rows, showRows]);
 
-  const notes = useMemo(() => rows.filter((row): row is NoteSummary => row !== undefined), [rows]);
-
   // A different listing starts at its top.
   const listingKey = `${filter.notebookId}|${filter.stackId}|${filter.tagIds.join(',')}|${filter.tagMatch}|${filter.trashOnly}|${filter.sort}`;
   useEffect(() => {
@@ -130,55 +133,43 @@ export function NoteList({ onOpenSidebar }: { onOpenSidebar: () => void }) {
           : 'All notes';
   // Until a listing has arrived it is not known to be empty.
   const waiting = listLoading && total === 0;
-  const filterCount =
-    [filter.contains, filter.createdFrom, filter.createdTo, filter.updatedFrom, filter.updatedTo].filter(
-      Boolean,
-    ).length + filter.tagIds.length;
-  const selectedNoteIds = useMemo(
-    () => notes.filter((note) => checkedIds.has(note.id)).map((note) => note.id),
-    [notes, checkedIds],
-  );
-  const allLoadedSelected = notes.length > 0 && selectedNoteIds.length === notes.length;
-  // Whether every selected note is pinned: then the selection can be taken
-  // down, and otherwise pinned.
-  const selectedPinned =
-    selectedNoteIds.length > 0 &&
-    selectedNoteIds.every((id) => notes.find((note) => note.id === id)?.pinned === true);
-  const selectionInTrash =
-    selectedNoteIds.length > 0 &&
-    notes.filter((note) => checkedIds.has(note.id)).every((note) => note.deletedAt !== null);
-
-  const toggleChecked = (id: string, checked: boolean) => {
-    setCheckedIds((current) => {
-      const next = new Set(current);
-      if (checked) next.add(id);
-      else next.delete(id);
-      return next;
-    });
+  const filters = filterCount(filter);
+  const selectedNoteIds = selection.ids;
+  const allSelected = total > 0 && selectedNoteIds.length === total;
+  const toggleChecked = (note: NoteSummary, checked: boolean) => {
+    selection.toggle({ id: note.id, pinned: note.pinned, trashed: note.deletedAt !== null }, checked);
     setOrganizationMessage(null);
   };
-  const clearSelection = () => setCheckedIds(new Set());
+  const clearSelection = selection.clear;
   // Going back leaves the selection of notes, as it leaves a dialog.
   useBackCloses(selectedNoteIds.length > 0, clearSelection);
+  /** Does something with the selected notes; nothing else is done with them meanwhile. */
+  const act = async (change: () => Promise<void>) => {
+    setActing(true);
+    try {
+      await change();
+    } finally {
+      setActing(false);
+    }
+  };
   const noun = (count: number) => (count === 1 ? 'note' : 'notes');
 
   const deleteSelected = async () => {
     const count = selectedNoteIds.length;
     const confirmed = await dialogs.confirm({
-      title: `Delete ${count} ${noun(count)} permanently?`,
+      title: `Delete ${count.toLocaleString()} ${noun(count)} permanently?`,
       message:
         'The notes and their attachments will be deleted from this device and, after the next sync, from your other devices. This cannot be undone.',
       confirmLabel: 'Delete permanently',
       danger: true,
     });
     if (!confirmed) return;
-    await deleteNotes(selectedNoteIds);
-    clearSelection();
+    await act(() => deleteNotes(selectedNoteIds).then(clearSelection));
   };
   const emptyTheTrash = async () => {
     const confirmed = await dialogs.confirm({
       title: 'Empty Trash?',
-      message: `All ${total} ${noun(total)} in Trash and their attachments will be deleted permanently. This cannot be undone.`,
+      message: `All ${total.toLocaleString()} ${noun(total)} in Trash and their attachments will be deleted permanently. This cannot be undone.`,
       confirmLabel: 'Empty Trash',
       danger: true,
     });
@@ -265,12 +256,12 @@ export function NoteList({ onOpenSidebar }: { onOpenSidebar: () => void }) {
       <div className="notes-tools">
         <button
           ref={filtersButton}
-          className={filtersOpen || filterCount ? 'active' : ''}
+          className={filtersOpen || filters ? 'active' : ''}
           aria-expanded={filtersOpen}
           onClick={() => setFiltersOpen((value) => !value)}
         >
           <SlidersHorizontal />
-          Filters{filterCount > 0 && <span>{filterCount}</span>}
+          Filters{filters > 0 && <span>{filters}</span>}
         </button>
         <select
           aria-label="Sort notes"
@@ -288,26 +279,41 @@ export function NoteList({ onOpenSidebar }: { onOpenSidebar: () => void }) {
       </div>
       {selectedNoteIds.length > 0 && (
         <div className="bulk-toolbar" role="toolbar" aria-label="Selected note actions">
-          <label title="Select or clear all loaded notes">
+          <label
+            title={
+              allSelected
+                ? 'Clear the selection'
+                : `Select all ${total.toLocaleString()} ${noun(total)} listed here`
+            }
+          >
             <input
               type="checkbox"
-              aria-label="Select all loaded notes"
-              checked={allLoadedSelected}
-              onChange={(event) => {
-                setCheckedIds(event.target.checked ? new Set(notes.map((note) => note.id)) : new Set());
+              aria-label="Select all notes listed"
+              checked={allSelected}
+              // Some of them are: neither ticked nor empty.
+              ref={(box) => {
+                if (box) box.indeterminate = !allSelected;
+              }}
+              onChange={() => {
+                if (allSelected) clearSelection();
+                else selection.selectAll();
                 setOrganizationMessage(null);
               }}
             />
-            <span>{selectedNoteIds.length} selected</span>
+            <span>
+              {acting
+                ? `Working on ${selectedNoteIds.length.toLocaleString()} ${noun(selectedNoteIds.length)}…`
+                : `${selectedNoteIds.length.toLocaleString()} ${allSelected ? 'selected: all' : 'selected'}`}
+            </span>
           </label>
           <button className="icon-button" onClick={clearSelection} aria-label="Clear note selection">
             <X />
           </button>
-          <div className="bulk-actions">
-            {selectionInTrash ? (
+          <fieldset className="bulk-actions" disabled={acting} aria-busy={acting}>
+            {selection.allTrashed ? (
               <>
                 <button
-                  onClick={() => void restoreNotes(selectedNoteIds).then(clearSelection)}
+                  onClick={() => void act(() => restoreNotes(selectedNoteIds).then(clearSelection))}
                   title="Restore selected notes"
                 >
                   <RotateCcw />
@@ -339,9 +345,9 @@ export function NoteList({ onOpenSidebar }: { onOpenSidebar: () => void }) {
                   <Tags />
                   Untag
                 </button>
-                {selectedPinned ? (
+                {selection.allPinned ? (
                   <button
-                    onClick={() => void pinNotes(selectedNoteIds, false)}
+                    onClick={() => void act(() => pinNotes(selectedNoteIds, false))}
                     title="Take the selected notes down from the top of their notebooks"
                   >
                     <PinOff />
@@ -349,7 +355,7 @@ export function NoteList({ onOpenSidebar }: { onOpenSidebar: () => void }) {
                   </button>
                 ) : (
                   <button
-                    onClick={() => void pinNotes(selectedNoteIds, true)}
+                    onClick={() => void act(() => pinNotes(selectedNoteIds, true))}
                     title="Pin the selected notes to the top of their notebooks"
                   >
                     <Pin />
@@ -369,7 +375,7 @@ export function NoteList({ onOpenSidebar }: { onOpenSidebar: () => void }) {
                   </button>
                 )}
                 <button
-                  onClick={() => void trashNotes(selectedNoteIds).then(clearSelection)}
+                  onClick={() => void act(() => trashNotes(selectedNoteIds).then(clearSelection))}
                   title="Move selected notes to Trash"
                 >
                   <Trash2 />
@@ -377,7 +383,7 @@ export function NoteList({ onOpenSidebar }: { onOpenSidebar: () => void }) {
                 </button>
               </>
             )}
-          </div>
+          </fieldset>
         </div>
       )}
       {organizationMessage && (
@@ -410,13 +416,13 @@ export function NoteList({ onOpenSidebar }: { onOpenSidebar: () => void }) {
               <span>⌁</span>
               <h2>{filter.trashOnly ? 'Trash is empty' : 'No notes here'}</h2>
               <p>
-                {filter.query || filterCount
+                {filter.query || filters
                   ? 'Try another search or clear a filter.'
                   : filter.trashOnly
                     ? 'Notes you delete stay here until you empty the Trash.'
                     : 'Create a note and make this space yours.'}
               </p>
-              {!filter.query && !filterCount && !filter.trashOnly && (
+              {!filter.query && !filters && !filter.trashOnly && (
                 <button onClick={() => void createNote()}>
                   <Plus />
                   New note
@@ -440,7 +446,7 @@ export function NoteList({ onOpenSidebar }: { onOpenSidebar: () => void }) {
                   <div
                     key={note.id}
                     className={`note-card ${selectedNote?.id === note.id ? 'selected' : ''} ${
-                      checkedIds.has(note.id) ? 'checked' : ''
+                      selection.has(note.id) ? 'checked' : ''
                     } ${note.pinned ? 'pinned' : ''}`}
                     style={place}
                   >
@@ -448,8 +454,8 @@ export function NoteList({ onOpenSidebar }: { onOpenSidebar: () => void }) {
                       <input
                         type="checkbox"
                         aria-label={`Select ${note.title || 'Untitled'}`}
-                        checked={checkedIds.has(note.id)}
-                        onChange={(event) => toggleChecked(note.id, event.target.checked)}
+                        checked={selection.has(note.id)}
+                        onChange={(event) => toggleChecked(note, event.target.checked)}
                       />
                     </label>
                     <button
@@ -487,7 +493,7 @@ export function NoteList({ onOpenSidebar }: { onOpenSidebar: () => void }) {
                           : 'No additional text'}
                       </p>
                       <div className="note-card-meta">
-                        <time>{formatDate(note.updatedAt)}</time>
+                        <time>{noteDate(note.updatedAt)}</time>
                         <span>{note.notebookName}</span>
                         {note.hasAttachments && <Paperclip />}
                       </div>
@@ -509,20 +515,8 @@ export function NoteList({ onOpenSidebar }: { onOpenSidebar: () => void }) {
             </div>
           )}
         </div>
-        <ListScroller scroller={scrollRef} rowHeight={ROW_HEIGHT} total={total} />
+        <ListScroller scroller={scrollRef} total={total} />
       </div>
     </section>
   );
-}
-
-function formatDate(timestamp: number) {
-  const date = new Date(timestamp);
-  const today = new Date();
-  if (date.toDateString() === today.toDateString())
-    return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-  return date.toLocaleDateString([], {
-    month: 'short',
-    day: 'numeric',
-    year: date.getFullYear() === today.getFullYear() ? undefined : 'numeric',
-  });
 }

@@ -1,13 +1,92 @@
 //! Reading pictures: upright, as they are shown, and made small for lists.
 use std::io::Cursor;
 
-use image::{DynamicImage, ImageDecoder, ImageReader, Rgb, RgbImage};
+use image::{DynamicImage, ImageBuffer, ImageDecoder, ImageReader, Rgb, RgbImage};
 
 use crate::error::{BeverError, Result};
+
+/// How much of a file's beginning tells what picture it is.
+pub const HEAD_BYTES: usize = 512;
+
+/// Whether a file that begins so is a photograph in the HEIF format with an
+/// HEVC picture in it, as phones store them to save room ("high efficiency
+/// pictures", `.heic`). No web view draws one, so it is decoded here. An
+/// AVIF picture is in the same kind of file, and is one the page can draw.
+pub fn is_heif(head: &[u8]) -> bool {
+    let Some(length) = head
+        .first_chunk::<4>()
+        .map(|size| u32::from_be_bytes(*size))
+    else {
+        return false;
+    };
+    if head.get(4..8) != Some(b"ftyp") {
+        return false;
+    }
+    let end = head.len().min(length as usize);
+    let mut brands = head
+        .get(8..end)
+        .unwrap_or_default()
+        .as_chunks::<4>()
+        .0
+        .iter();
+    match brands.next() {
+        Some(b"heic" | b"heix" | b"heim" | b"heis" | b"hevc" | b"hevx") => true,
+        // Only the kind of file; which pictures are in it is said after the
+        // four bytes of its version.
+        Some(b"mif1" | b"msf1") => {
+            let others = brands.skip(1).collect::<Vec<_>>();
+            !others
+                .iter()
+                .any(|brand| matches!(*brand, b"avif" | b"avis"))
+        }
+        _ => false,
+    }
+}
+
+/// The width and height a picture is shown with, found without decoding it.
+pub fn dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
+    if is_heif(bytes) {
+        let found = heif_oxide::read_metadata(bytes).ok()?;
+        return Some((found.width, found.height));
+    }
+    ImageReader::new(Cursor::new(bytes))
+        .with_guessed_format()
+        .ok()?
+        .into_dimensions()
+        .ok()
+}
+
+/// A decoded HEIF photograph; it is upright already.
+fn from_heif(decoded: heif_oxide::DecodedImage) -> Result<DynamicImage> {
+    use heif_oxide::Pixels;
+    let (width, height) = (decoded.width, decoded.height);
+    match decoded.pixels {
+        Pixels::Rgb8(pixels) => {
+            ImageBuffer::from_raw(width, height, pixels).map(DynamicImage::ImageRgb8)
+        }
+        Pixels::Rgba8(pixels) => {
+            ImageBuffer::from_raw(width, height, pixels).map(DynamicImage::ImageRgba8)
+        }
+        Pixels::Rgb16(pixels) => {
+            ImageBuffer::from_raw(width, height, pixels).map(DynamicImage::ImageRgb16)
+        }
+        Pixels::Rgba16(pixels) => {
+            ImageBuffer::from_raw(width, height, pixels).map(DynamicImage::ImageRgba16)
+        }
+    }
+    .ok_or_else(|| BeverError::Invalid("decode image: it is not as large as it says".into()))
+}
+
+fn heif_error(error: heif_oxide::HeifError) -> BeverError {
+    BeverError::Invalid(format!("decode image: {error}"))
+}
 
 /// Decodes a picture the way it is shown: a photograph that says it was
 /// taken with the camera turned is turned upright.
 pub fn decode_upright(bytes: &[u8]) -> Result<DynamicImage> {
+    if is_heif(bytes) {
+        return from_heif(heif_oxide::decode_bytes(bytes).map_err(heif_error)?);
+    }
     let invalid = |error: image::ImageError| BeverError::Invalid(format!("decode image: {error}"));
     let mut decoder = ImageReader::new(Cursor::new(bytes))
         .with_guessed_format()
@@ -23,24 +102,70 @@ pub fn decode_upright(bytes: &[u8]) -> Result<DynamicImage> {
 /// A small JPEG of a picture, at most `side` pixels wide and high, for the
 /// list of notes. What is transparent in the picture is white in it.
 pub fn thumbnail(bytes: &[u8], side: u32) -> Result<Vec<u8>> {
-    let picture = decode_upright(bytes)?;
+    // A photograph of a phone has a small one in it, which is read a good
+    // deal sooner than the whole.
+    let own = if is_heif(bytes) {
+        heif_oxide::decode_thumbnail(bytes, side).ok().flatten()
+    } else {
+        None
+    };
+    let picture = match own {
+        Some(small) => from_heif(small)?,
+        None => decode_upright(bytes)?,
+    };
+    jpeg_within(picture, side, 82)
+}
+
+/// The JPEG a HEIF photograph is shown as: the whole of it, unless it is
+/// larger than `side` either way. The file itself is left as it is; this is
+/// only what the page is given to draw. A photograph too large to be
+/// decoded is shown by the largest small one in it.
+pub fn shown_heif(bytes: &[u8], side: u32) -> Result<Vec<u8>> {
+    let picture = match heif_oxide::decode_bytes(bytes) {
+        Ok(decoded) => from_heif(decoded)?,
+        Err(heif_oxide::HeifError::ImageTooLarge { .. }) => {
+            let largest = heif_oxide::thumbnails(bytes)
+                .map_err(heif_error)?
+                .iter()
+                .map(|small| small.width.max(small.height))
+                .max()
+                .unwrap_or(0);
+            let small = heif_oxide::decode_thumbnail(bytes, largest)
+                .map_err(heif_error)?
+                .ok_or_else(|| BeverError::Invalid("the photograph is too large to show".into()))?;
+            from_heif(small)?
+        }
+        Err(error) => return Err(heif_error(error)),
+    };
+    jpeg_within(picture, side, 92)
+}
+
+/// A JPEG of a picture, at most `side` pixels wide and high. What is
+/// transparent in the picture is white in it.
+fn jpeg_within(picture: DynamicImage, side: u32, quality: u8) -> Result<Vec<u8>> {
     // A picture that is small already is not made larger.
     let small = if picture.width() > side || picture.height() > side {
         picture.thumbnail(side, side)
     } else {
         picture
-    }
-    .into_rgba8();
-    let mut flat = RgbImage::new(small.width(), small.height());
-    for (target, source) in flat.pixels_mut().zip(small.pixels()) {
-        let alpha = u32::from(source[3]);
-        let over = |value: u8| ((u32::from(value) * alpha + 255 * (255 - alpha) + 127) / 255) as u8;
-        *target = Rgb([over(source[0]), over(source[1]), over(source[2])]);
-    }
+    };
+    let flat = if small.color().has_alpha() {
+        let small = small.into_rgba8();
+        let mut flat = RgbImage::new(small.width(), small.height());
+        for (target, source) in flat.pixels_mut().zip(small.pixels()) {
+            let alpha = u32::from(source[3]);
+            let over =
+                |value: u8| ((u32::from(value) * alpha + 255 * (255 - alpha) + 127) / 255) as u8;
+            *target = Rgb([over(source[0]), over(source[1]), over(source[2])]);
+        }
+        flat
+    } else {
+        small.into_rgb8()
+    };
     let mut encoded = Vec::new();
-    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut encoded, 82)
+    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut encoded, quality)
         .encode_image(&flat)
-        .map_err(|error| BeverError::Invalid(format!("encode thumbnail: {error}")))?;
+        .map_err(|error| BeverError::Invalid(format!("encode picture: {error}")))?;
     Ok(encoded)
 }
 
@@ -89,6 +214,66 @@ mod tests {
         let pixel = RgbaImage::from_pixel(1, 1, Rgba([10, 20, 30, 255]));
         let small = image::load_from_memory(&thumbnail(&png(&pixel), 240).unwrap()).unwrap();
         assert_eq!((small.width(), small.height()), (1, 1));
+    }
+
+    /// 96 by 64, in four parts: red, green, blue, and nearly white. Made for
+    /// this test.
+    const HEIC: &[u8] = include_bytes!("../tests/fixtures/quadrants.heic");
+
+    #[test]
+    fn a_photograph_in_the_heif_format_is_read() {
+        assert!(is_heif(HEIC));
+        assert_eq!(dimensions(HEIC), Some((96, 64)));
+        let near = |picture: &RgbImage, x, y, wanted: [u8; 3]| {
+            let pixel = picture.get_pixel(x, y).0;
+            assert!(
+                pixel.iter().zip(wanted).all(|(a, b)| a.abs_diff(b) < 24),
+                "{pixel:?} at {x},{y}, not {wanted:?}"
+            );
+        };
+        for picture in [
+            decode_upright(HEIC).unwrap().into_rgb8(),
+            image::load_from_memory(&shown_heif(HEIC, 4096).unwrap())
+                .unwrap()
+                .into_rgb8(),
+        ] {
+            assert_eq!(picture.dimensions(), (96, 64));
+            near(&picture, 20, 14, [200, 30, 30]);
+            near(&picture, 74, 14, [30, 160, 40]);
+            near(&picture, 20, 48, [30, 50, 200]);
+            near(&picture, 74, 48, [240, 240, 240]);
+        }
+        let small = image::load_from_memory(&thumbnail(HEIC, 48).unwrap()).unwrap();
+        assert_eq!((small.width(), small.height()), (48, 32));
+        let shown = image::load_from_memory(&shown_heif(HEIC, 60).unwrap()).unwrap();
+        assert_eq!((shown.width(), shown.height()), (60, 40));
+        // A file cut short is refused, wherever it ends.
+        for end in 0..HEIC.len() {
+            let _ = (dimensions(&HEIC[..end]), shown_heif(&HEIC[..end], 60));
+        }
+        assert!(shown_heif(&HEIC[..200], 60).is_err());
+    }
+
+    #[test]
+    fn what_the_page_draws_by_itself_is_not_taken_for_heif() {
+        let file = |brands: &[&[u8; 4]]| {
+            let mut head = (8 + 4 * (brands.len() as u32 + 1)).to_be_bytes().to_vec();
+            head.extend(b"ftyp");
+            head.extend(brands[0]);
+            head.extend([0; 4]);
+            brands[1..].iter().for_each(|brand| head.extend(*brand));
+            head.extend(b"more of the file");
+            head
+        };
+        assert!(is_heif(&file(&[b"heic"])));
+        assert!(is_heif(&file(&[b"heix", b"mif1"])));
+        assert!(is_heif(&file(&[b"mif1", b"mif1", b"heic"])));
+        assert!(!is_heif(&file(&[b"mif1", b"mif1", b"avif"])));
+        assert!(!is_heif(&file(&[b"avif", b"mif1", b"heic"])));
+        assert!(!is_heif(&file(&[b"isom", b"mp42"])));
+        assert!(!is_heif(b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR"));
+        assert!(!is_heif(b"\0\0\0\x18ftyp"));
+        assert!(!is_heif(b""));
     }
 
     #[test]

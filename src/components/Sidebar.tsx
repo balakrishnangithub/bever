@@ -17,6 +17,7 @@ import {
   Tag,
   Tags,
   Trash2,
+  ChartBar,
   Waypoints,
   X,
 } from 'lucide-react';
@@ -327,8 +328,9 @@ export function Sidebar({ open: visible, onClose, onSettings, onOrganize }: Prop
         <nav className="primary-nav">
           <button
             className={
-              // The picture of linked notes is a row of its own here, and is where one is while it shows.
+              // The picture of linked notes and the timeline are rows of their own here, and are where one is while they show.
               screen !== 'links' &&
+              screen !== 'timeline' &&
               !filter.notebookId &&
               !filter.stackId &&
               !filter.tagIds.length &&
@@ -352,6 +354,17 @@ export function Sidebar({ open: visible, onClose, onSettings, onOrganize }: Prop
           >
             <Waypoints />
             Linked notes
+          </button>
+          <button
+            className={screen === 'timeline' ? 'active' : ''}
+            onClick={() => {
+              onClose();
+              onOrganize('timeline');
+            }}
+            title="How many notes were made in each month, on each weekday, in each year and on each day"
+          >
+            <ChartBar />
+            Timeline
           </button>
           <button
             onClick={() => {

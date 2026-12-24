@@ -16,8 +16,8 @@ use crate::{
     enml::{enml_to_html, normalized_title, plain_text, recognition_text, rewrite_internal_links},
     error::{BeverError, Result},
     models::{
-        LibraryCounts, LibrarySnapshot, Note, NoteFilter, NotePage, Notebook, Resource, SaveNote,
-        SavedNote, Shortcut, Stack, Tag,
+        DayCount, LibraryCounts, LibrarySnapshot, ListedNote, Note, NoteDate, NoteFilter, NotePage,
+        Notebook, Resource, SaveNote, SavedNote, Shortcut, Stack, Tag,
     },
     organize::{record_tombstone, remove_shortcut},
     resources::mark_ocr_pending,
@@ -445,6 +445,17 @@ impl Library {
     /// tag's id. The whole listing is counted, whatever page is asked for.
     pub fn listing_tags(&self, filter: &NoteFilter) -> Result<HashMap<String, u64>> {
         crate::search::listing_tags(self, filter)
+    }
+
+    /// Every note of the listing `filter` gives, whatever page is asked for.
+    pub fn listed_notes(&self, filter: &NoteFilter) -> Result<Vec<ListedNote>> {
+        crate::search::listed_notes(self, filter)
+    }
+
+    /// How many notes of the listing `filter` gives were made, or last
+    /// changed, on each day that has one, the earliest day first.
+    pub fn notes_by_day(&self, filter: &NoteFilter, date: NoteDate) -> Result<Vec<DayCount>> {
+        crate::search::notes_by_day(self, filter, date)
     }
 
     /// Marks the beginning of an import, for [`Library::import_enex_note`]:

@@ -498,6 +498,8 @@ pub fn run() {
             commands::bootstrap,
             commands::list_notes,
             commands::listing_tags,
+            commands::listed_notes,
+            commands::notes_by_day,
             commands::note_titles,
             commands::link_graph,
             commands::get_note,

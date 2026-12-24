@@ -2468,7 +2468,7 @@ try {
     await careful.keyboard.down('Control');
     await careful.mouse.wheel(0, -240);
     await careful.keyboard.up('Control');
-    const zoomFrame = careful.locator('.note-zoom');
+    const zoomFrame = careful.locator('.document-column');
     await expect(zoomFrame).toHaveClass(/zoomed/);
     const wheelZoom = Number(
       await zoomFrame.evaluate((element) => getComputedStyle(element).getPropertyValue('--note-zoom')),
@@ -2552,7 +2552,7 @@ try {
       await zooming.waitForTimeout(40);
     }
     await fingers('touchEnd', []);
-    const phoneFrame = zooming.locator('.note-zoom');
+    const phoneFrame = zooming.locator('.document-column');
     await expect(phoneFrame).toHaveClass(/zoomed/);
     const pinched = Number(
       await phoneFrame.evaluate((element) => getComputedStyle(element).getPropertyValue('--note-zoom')),
@@ -2567,9 +2567,16 @@ try {
     expect(await phoneFrame.evaluate((element) => element.scrollWidth > element.clientWidth + 20)).toBe(true);
     // What was between the fingers is still between them, sideways.
     expect(Math.abs(large.x + (middle.x - small.x) * pinched - middle.x)).toBeLessThan(4);
-    // The note is larger, not the window, and not what stands around the note.
+    // The whole page of the note is larger, its title and its margins with
+    // it: moved sideways, the text has the window from edge to edge. The
+    // window is not larger, nor the bar of buttons over the note.
     expect(await zooming.evaluate(() => window.visualViewport.scale)).toBe(1);
-    expect((await zooming.getByLabel('Note title').boundingBox()).width).toBeCloseTo(titleWidth, 0);
+    expect((await zooming.getByLabel('Note title').boundingBox()).width / titleWidth).toBeCloseTo(pinched, 1);
+    const column = await phoneFrame.boundingBox();
+    expect(column.x).toBe(0);
+    expect(column.width).toBe(390);
+    expect(large.x).toBeLessThan(0);
+    expect(large.x + large.width).toBeGreaterThan(390);
     await zooming.screenshot({ path: 'test-results/bever-mobile-zoomed.png' });
     // It is moved sideways with a finger, and brought back to its own size.
     await phoneFrame.evaluate((element) => {
@@ -3430,6 +3437,8 @@ try {
       await target.goto('http://127.0.0.1:7100', { waitUntil: 'domcontentloaded' });
       await target.locator('.loading-screen').waitFor({ state: 'detached', timeout: 90000 });
       await target.getByLabel('Search notes').fill('Local attachment preview');
+      // A press while the list is still being searched is of a row about to go.
+      await expect(target.locator('.note-card')).toHaveCount(1);
       await press(target.locator('.note-card').getByText('Local attachment preview', { exact: true }));
       await press(target.getByRole('button', { name: 'Preview PDF', exact: true }));
       await expect(target.locator('.pdf-sheet[data-page="1"] canvas.pdf-whole')).toBeVisible({
@@ -3452,7 +3461,7 @@ try {
           page: Number(canvas.parentElement.dataset.page),
           pixels: canvas.width * canvas.height,
         })),
-        noteZoomed: document.querySelector('.note-zoom')?.classList.contains('zoomed') ?? false,
+        noteZoomed: document.querySelector('.document-column')?.classList.contains('zoomed') ?? false,
       }));
     const sheetBox = (target, number) => target.locator(`.pdf-sheet[data-page="${number}"]`).boundingBox();
 
@@ -4226,6 +4235,10 @@ try {
         },
         [title, by],
       );
+    // The list moved to the notebook that was just made.
+    await list.evaluate((element) => {
+      element.scrollTop = 0;
+    });
     expect((await heading('Notebooks')).top, 'the notebooks begin below the top of the list').toBeGreaterThan(
       20,
     );
@@ -4806,6 +4819,255 @@ try {
     await expect(tags).toHaveCount(0);
     await expect(found.locator('.sidebar').getByRole('button', { name: 'Back', exact: true })).toBeDisabled();
     await found.close();
+  }
+
+  // The notes counted by when they were written: by month of the year, day
+  // of the week, year, month and day; narrowed to one of them; and from a bar
+  // to its notes and back. All of thousands of notes are selected, and one of
+  // them is found to link to.
+  {
+    const counting = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+    counting.on('pageerror', (error) => errors.push(error.message));
+    counting.on('console', (message) => {
+      if (message.type() === 'error') errors.push(message.text());
+    });
+    await counting.goto('http://127.0.0.1:7100/?demoMany=4845&demoYears=12', {
+      waitUntil: 'domcontentloaded',
+    });
+    await counting.locator('.loading-screen').waitFor({ state: 'detached', timeout: 90000 });
+    await counting.locator('.primary-nav').getByRole('button', { name: 'Timeline' }).click();
+    const chart = counting.getByRole('main', { name: 'Timeline' });
+    const bars = chart.locator('.timeline-row');
+    await expect(bars).toHaveCount(12);
+    await expect(chart.locator('h1')).toContainText('4,848 notes');
+    const lengths = await bars.evaluateAll((rows) =>
+      rows.map((row) => ({
+        notes: Number(row.querySelector('b').textContent.replace(/\D/g, '')),
+        width: row.querySelector('i')?.getBoundingClientRect().width ?? 0,
+        left: row.querySelector('.timeline-track').getBoundingClientRect().left,
+      })),
+    );
+    expect(lengths.reduce((sum, bar) => sum + bar.notes, 0)).toBe(4848);
+    // Each bar is as long as its number says, from the line of nothing.
+    const zero = await chart.locator('.timeline-lines i').first().boundingBox();
+    const perNote = lengths[0].width / lengths[0].notes;
+    for (const bar of lengths) {
+      expect(bar.width / bar.notes).toBeCloseTo(perNote, 1);
+      expect(Math.abs(bar.left - zero.x)).toBeLessThan(1);
+    }
+    await counting.screenshot({ path: 'test-results/bever-timeline.png' });
+    const by = (name) => chart.getByRole('radio', { name });
+    await by('By day of the week').check({ force: true });
+    await expect(bars).toHaveCount(7);
+    await by('Year by year').check({ force: true });
+    await expect(bars.first()).toHaveAttribute('aria-setsize', '13');
+    // Thousands of days, of which only those in view are drawn; to the last.
+    await by('Day by day').check({ force: true });
+    await expect
+      .poll(async () => Number(await bars.first().getAttribute('aria-setsize')))
+      .toBeGreaterThan(2000);
+    expect(await bars.count()).toBeLessThan(80);
+    await chart.locator('.timeline-bars').evaluate((list) => {
+      list.scrollTop = list.scrollHeight;
+    });
+    await expect
+      .poll(async () => {
+        const last = bars.last();
+        return (await last.getAttribute('aria-posinset')) === (await last.getAttribute('aria-setsize'));
+      })
+      .toBe(true);
+    // March, whatever the year, is of so many years; one of them lists its notes.
+    await by('By month of the year, all years together').check({ force: true });
+    const march = Number((await bars.nth(2).locator('b').innerText()).replace(/\D/g, ''));
+    await bars.nth(2).getByRole('button').click();
+    await expect(chart.locator('h1')).toContainText(`${march.toLocaleString('en-US')} notes`);
+    await expect(chart.locator('.timeline-only')).toContainText('March');
+    const ofOne = await bars.first().locator('b').innerText();
+    await bars.first().getByRole('button').click();
+    await expect(chart).toHaveCount(0);
+    await expect(counting.locator('.notes-header h1 span')).toHaveText(ofOne);
+    await counting.goBack();
+    await expect(chart.locator('.timeline-only')).toContainText('March');
+    await chart.locator('.timeline-only').click();
+    await expect(bars).toHaveCount(12);
+    // Searched and filtered as the list of notes is.
+    await chart.getByLabel('Count only the notes found by a search').fill('intitle:welcome');
+    await expect(chart.locator('h1')).toContainText('1 note');
+    await chart.getByLabel('Clear search').click();
+    await chart.getByRole('button', { name: 'Filters' }).click();
+    await chart.getByRole('combobox', { name: 'Notebook', exact: true }).selectOption({ label: 'Reading' });
+    await expect(chart.locator('h1')).toContainText('2 notes');
+    await chart.getByRole('button', { name: 'Clear filters' }).click();
+    await expect(chart.locator('h1')).toContainText('4,848 notes');
+    await counting.keyboard.press('Escape');
+    await expect(chart.locator('.filter-panel')).toHaveCount(0);
+    await expect(chart).toHaveCount(1);
+    await counting.keyboard.press('Escape');
+    await expect(chart).toHaveCount(0);
+
+    // One press selects every note listed, loaded or not.
+    await counting
+      .locator('.primary-nav')
+      .getByRole('button', { name: /All notes/ })
+      .click();
+    await expect(counting.locator('.notes-header h1 span')).toHaveText('4,848');
+    await counting.locator('.note-select input').first().check();
+    const every = counting.getByLabel('Select all notes listed');
+    expect(await every.evaluate((box) => box.indeterminate)).toBe(true);
+    await every.click();
+    await expect(counting.locator('.bulk-toolbar')).toContainText('4,848 selected: all');
+    await counting.locator('.note-list').evaluate((list) => {
+      list.scrollTop = list.scrollHeight;
+    });
+    await expect(counting.locator('.note-select input').last()).toBeChecked();
+    // One of them left out is one fewer; searched further, what is left of them.
+    await counting.locator('.note-select input').last().uncheck();
+    await expect(counting.locator('.bulk-toolbar')).toContainText('4,847 selected');
+    await counting.getByLabel('Search notes', { exact: true }).fill('intitle:welcome');
+    await expect(counting.locator('.bulk-toolbar')).toContainText('1 selected: all');
+    await counting.getByLabel('Clear search').click();
+    await counting.getByLabel('Clear note selection').click();
+
+    // A note to link to, by the words that are selected, by the keys, and by a filter.
+    await counting.locator('.note-list').evaluate((list) => {
+      list.scrollTop = 0;
+    });
+    await counting.locator('.new-note-button').click();
+    await counting.locator('.note-prose').click();
+    await counting.locator('.note-prose').pressSequentially('Welcome');
+    await counting.keyboard.press('Control+A');
+    const toLink = counting.getByRole('button', { name: 'Link to a note', exact: true });
+    await toLink.click();
+    const linking = counting.getByRole('dialog', { name: 'Link to a note' });
+    const wantedNote = linking.getByLabel('Search notes to link');
+    await expect(wantedNote).toHaveValue('Welcome');
+    const option = linking.getByRole('option');
+    await expect(option.first()).toContainText('Welcome to Bever');
+    await wantedNote.fill('');
+    await expect(linking.locator('.link-count')).toContainText('4,849 notes');
+    await linking.locator('.link-results').evaluate((list) => {
+      list.scrollTop = list.scrollHeight;
+    });
+    await expect(option.last()).toHaveAttribute('aria-posinset', '4849');
+    await linking.getByRole('button', { name: 'Filters' }).click();
+    await linking.getByRole('combobox', { name: 'Notebook', exact: true }).selectOption({ label: 'Reading' });
+    await expect(linking.locator('.link-count')).toContainText('2 notes');
+    await counting.keyboard.press('Escape');
+    await expect(linking.locator('.filter-panel')).toHaveCount(0);
+    await expect(linking).toHaveCount(1);
+    await wantedNote.focus();
+    await expect(linking.locator('[aria-selected="true"]')).toHaveCount(1);
+    const second = await option.nth(1).locator('strong').innerText();
+    await counting.keyboard.press('ArrowDown');
+    await expect(linking.locator('[aria-selected="true"]')).toContainText(second);
+    await counting.keyboard.press('Enter');
+    await expect(linking).toHaveCount(0);
+    // The words that were selected are the link.
+    await expect(counting.locator(".note-prose a[href^='bever://note/']")).toHaveText('Welcome');
+    await counting.close();
+  }
+
+  // On a phone: a list says its last note at its end; the tags offered while
+  // one is typed are a list of the application's own, letter after letter;
+  // and the handle a note is scrolled by lists the note's headings.
+  {
+    const context = await browser.newContext({
+      viewport: { width: 384, height: 780 },
+      deviceScaleFactor: 2,
+      hasTouch: true,
+      isMobile: true,
+    });
+    const hand = await context.newPage();
+    hand.on('pageerror', (error) => errors.push(error.message));
+    hand.on('console', (message) => {
+      if (message.type() === 'error') errors.push(message.text());
+    });
+    await hand.goto('http://127.0.0.1:7100/?demoMany=1500', { waitUntil: 'domcontentloaded' });
+    await hand.locator('.loading-screen').waitFor({ state: 'detached', timeout: 90000 });
+    const finger = await context.newCDPSession(hand);
+    const touchTo = (type, x, y) =>
+      finger.send('Input.dispatchTouchEvent', {
+        type,
+        touchPoints: type === 'touchEnd' ? [] : [{ x: Math.round(x), y: Math.round(y) }],
+      });
+    const swipe = async (x, from, to) => {
+      await touchTo('touchStart', x, from);
+      for (let step = 1; step <= 8; step += 1) {
+        await touchTo('touchMove', x, from + ((to - from) * step) / 8);
+        await hand.waitForTimeout(16);
+      }
+    };
+    await swipe(180, 600, 300);
+    await touchTo('touchEnd');
+    const grip = await hand.locator('.note-list-frame .list-scroller').boundingBox();
+    await swipe(grip.x + grip.width - 6, grip.y + grip.height / 2, 800);
+    await expect(hand.locator('.list-scroller-label')).toHaveText('1,503 of 1,503');
+    await swipe(grip.x + grip.width - 6, 800, 20);
+    await touchTo('touchEnd');
+
+    await expect(hand.locator('.list-scroller.showing')).toHaveCount(0, { timeout: 5000 });
+    await hand.locator('.mobile-new').tap();
+    const tagField = hand.getByLabel('Add a tag', { exact: true });
+    await tagField.tap();
+    const offered = hand.getByRole('listbox', { name: 'Tags there are' }).getByRole('option');
+    await expect(offered.first()).toBeVisible();
+    for (const letters of ['c', 'co', 'cou', 'cour']) {
+      await hand.keyboard.type(letters.at(-1));
+      await expect(tagField).toHaveValue(letters);
+      await expect(offered.first()).toContainText(new RegExp(letters, 'i'));
+      const under = await hand.getByRole('listbox', { name: 'Tags there are' }).boundingBox();
+      const typedIn = await tagField.boundingBox();
+      // Under what is typed, and all of it in the window.
+      expect(under.y).toBeGreaterThanOrEqual(typedIn.y + typedIn.height - 6);
+      expect(under.x).toBeGreaterThanOrEqual(0);
+      expect(under.x + under.width).toBeLessThanOrEqual(384);
+    }
+    await hand.screenshot({ path: 'test-results/bever-phone-tag-names.png' });
+    const picked = await offered.first().innerText();
+    await offered.first().tap();
+    await expect(hand.locator('.note-tags')).toContainText(picked);
+
+    await hand.locator('.note-prose').tap();
+    for (let part = 1; part <= 6; part += 1) {
+      await hand.keyboard.type(`${part % 2 ? '#' : '##'} Part ${part}`);
+      await hand.keyboard.press('Enter');
+      for (let line = 0; line < 7; line += 1) {
+        await hand.keyboard.type('Words of it.');
+        await hand.keyboard.press('Enter');
+      }
+    }
+    const page = hand.locator('.document-column');
+    await page.evaluate((column) => {
+      document.activeElement.blur();
+      column.scrollTop = 0;
+    });
+    await hand.waitForTimeout(400);
+    const box = await page.boundingBox();
+    await swipe(180, box.y + 500, box.y + 420);
+    await touchTo('touchEnd');
+    const noteGrip = await hand.locator('.note-outline .list-scroller').boundingBox();
+    const at = hand.locator('.note-outline-list [aria-current]');
+    const seen = [];
+    const gripX = noteGrip.x + noteGrip.width - 6;
+    const gripY = noteGrip.y + noteGrip.height / 2;
+    await touchTo('touchStart', gripX, gripY);
+    for (let y = gripY; y <= box.y + box.height; y += 12) {
+      await touchTo('touchMove', gripX, y);
+      await hand.waitForTimeout(40);
+      const now = (await at.count()) ? await at.innerText() : '';
+      if (now && now !== seen.at(-1)) seen.push(now);
+      if (seen.length === 3) await hand.screenshot({ path: 'test-results/bever-phone-outline.png' });
+    }
+    // Each has its turn, one after another.
+    expect(seen.slice(-5)).toEqual(['Part 2', 'Part 3', 'Part 4', 'Part 5', 'Part 6']);
+    await touchTo('touchEnd');
+    await hand.locator('.note-outline-list').getByText('Part 3').tap();
+    await expect(at).toHaveText('Part 3');
+    await expect
+      .poll(async () => (await hand.locator('.note-prose').getByText('Part 3').boundingBox()).y)
+      .toBeLessThan(box.y + 200);
+    await expect(hand.locator('.note-outline-list')).toHaveCount(0, { timeout: 5000 });
+    await context.close();
   }
 
   if (errors.length) throw new Error(`Browser errors:\n${errors.join('\n')}`);

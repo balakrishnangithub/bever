@@ -1,0 +1,1 @@
+Timeline: a chart of when notes were written. A note to link to is found with the whole search and its filters. HEIF photos are shown. Select all takes every note of a list. The handle of a note lists its headings. A note made larger fills the screen from edge to edge. Fixed: the names offered while a tag is typed.

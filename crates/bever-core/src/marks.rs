@@ -136,7 +136,7 @@ pub(crate) fn thumbnail_sql() -> String {
              {chosen},
              CASE WHEN {CHOSEN_SQL} IS NULL THEN {from_export} END,
              (SELECT r.sha256 FROM resources r
-               WHERE r.note_id = n.id AND r.mime IN ('image/png', 'image/jpeg', 'image/webp', 'image/gif')
+               WHERE r.note_id = n.id AND r.mime IN ('image/png', 'image/jpeg', 'image/webp', 'image/gif', 'image/heic', 'image/heif')
                  AND (r.width IS NULL OR r.height IS NULL OR (r.width >= 48 AND r.height >= 48))
                  AND instr(n.content_html, r.md5) > 0
                ORDER BY COALESCE(r.width, 0) * COALESCE(r.height, 0) DESC, r.position

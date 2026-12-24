@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { api } from '../lib/api';
 import { useLibraryStore } from '../store/useLibraryStore';
-import { emptyFilter, emptyOverview, type NoteFilter, type Tag } from '../types';
+import { emptyFilter, emptyOverview, type Notebook, type NoteFilter, type Tag } from '../types';
 import { FilterPanel } from './FilterPanel';
 
 vi.mock('../lib/api', () => ({
@@ -18,6 +18,15 @@ const tag = (name: string): Tag => ({
   name,
   parentId: null,
   color: null,
+  createdAt: 1,
+  updatedAt: 1,
+});
+
+const notebook = (name: string, stackId: string | null): Notebook => ({
+  id: name,
+  name,
+  stackId,
+  revision: 1,
   createdAt: 1,
   updatedAt: 1,
 });
@@ -124,6 +133,68 @@ describe('filtering by tags', () => {
     await settled();
     expect(filter()).toMatchObject({ tagIds: [], tagMatch: 'all' });
     expect(radio('All of them').checked).toBe(true);
+  });
+
+  it('narrows another listing than the library’s, by its notebook as well', async () => {
+    useLibraryStore.setState({
+      overview: {
+        ...emptyOverview,
+        tags: [tag('work')],
+        stacks: [{ id: 's', name: 'Projects', createdAt: 1, updatedAt: 1, revision: 1 }],
+        notebooks: [notebook('inbox', null), notebook('garden', 's')],
+      },
+    });
+    let mine: NoteFilter = { ...emptyFilter };
+    const closed = vi.fn();
+    const drawn = () =>
+      root.render(
+        <FilterPanel
+          onClose={closed}
+          of={{
+            filter: mine,
+            noun: 'counted',
+            setFilter: (partial) => {
+              mine = { ...mine, ...partial };
+              drawn();
+            },
+          }}
+        />,
+      );
+    act(drawn);
+    await settled();
+    await press(box('work'));
+    expect(mine.tagIds).toEqual(['work']);
+    expect(filter().tagIds).toEqual([]);
+    expect(counted.at(-1)?.tagIds).toEqual(['work']);
+
+    const place = host.querySelector('select')!;
+    expect([...place.options].map((option) => option.textContent)).toEqual([
+      'All notebooks',
+      'inbox',
+      'All of Projects',
+      'garden',
+    ]);
+    const choose = async (value: string) => {
+      act(() => {
+        place.value = value;
+        place.dispatchEvent(new Event('change', { bubbles: true }));
+      });
+      await settled();
+    };
+    await choose('stack:s');
+    expect(mine).toMatchObject({ stackId: 's', notebookId: null });
+    await choose('notebook:garden');
+    expect(mine).toMatchObject({ stackId: null, notebookId: 'garden' });
+
+    // Escape closes the panel and does not go on to what it lies in.
+    const beyond = vi.fn();
+    window.addEventListener('keydown', beyond);
+    act(() => {
+      host.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    });
+    window.removeEventListener('keydown', beyond);
+    expect(closed).toHaveBeenCalledOnce();
+    expect(beyond).not.toHaveBeenCalled();
   });
 
   it('is closed by Escape, but not while Escape clears what was typed for a tag', async () => {

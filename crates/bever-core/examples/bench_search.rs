@@ -12,7 +12,7 @@
 use std::time::Instant;
 
 use bever_core::{
-    models::{NoteFilter, NoteSort, SaveNote},
+    models::{NoteDate, NoteFilter, NoteSort, SaveNote},
     Library, Result,
 };
 use serde_json::json;
@@ -145,7 +145,30 @@ fn main() -> Result<()> {
         &library,
         count,
         &["r", "ro", "roadmap", "roadmap budget", "weekly summary re"],
-    )
+    )?;
+    act_on_all(&library, &notebooks[0], &made)
+}
+
+/// What is done to a selection, done to every note there is.
+fn act_on_all(library: &Library, notebook: &str, all: &[String]) -> Result<()> {
+    let tag = ["of-all".to_owned()];
+    timed("add a tag to all", 1, || {
+        library.add_tags_to_notes(all, &tag)
+    })?;
+    timed("take it off all", 1, || {
+        library.remove_tags_from_notes(all, &tag)
+    })?;
+    timed("pin all", 1, || library.set_pinned(all, true))?;
+    timed("unpin all", 1, || library.set_pinned(all, false))?;
+    timed("move all", 1, || library.move_notes(all, notebook))?;
+    timed("copy all", 1, || library.copy_notes(all, notebook))?;
+    timed("all to the trash", 1, || {
+        library.set_notes_trashed(all, true)
+    })?;
+    timed("all deleted for good", 1, || {
+        library.delete_notes_permanently(all)
+    })?;
+    Ok(())
 }
 
 fn measure(library: &Library, count: usize, queries: &[&str]) -> Result<()> {
@@ -191,6 +214,15 @@ fn measure(library: &Library, count: usize, queries: &[&str]) -> Result<()> {
             }
         );
     }
+    // What is asked of a listing as a whole.
+    let all = timed("every note of the whole listing", 20, || {
+        library.listed_notes(&NoteFilter::default())
+    })?;
+    println!("    {} notes", all.len());
+    let days = timed("notes by the day they were made on", 20, || {
+        library.notes_by_day(&NoteFilter::default(), NoteDate::Created)
+    })?;
+    println!("    {} days", days.len());
     // The links between notes. The first asking reads the notes that have
     // links in them; after that, only what was written since is read.
     let started = Instant::now();
