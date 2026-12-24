@@ -541,6 +541,9 @@ function OutcomeRow({ outcome }: { outcome: ImportOutcome }) {
     report.notesIncomplete
       ? `${plural(report.notesIncomplete, 'note')} imported without attachments Evernote does not have`
       : null,
+    report.notesStillIncomplete
+      ? `${plural(report.notesStillIncomplete, 'note')} still without attachments Evernote does not have`
+      : null,
     report.linksResolved > 0 ? `${plural(report.linksResolved, 'link')} between notes connected` : null,
     report.tasksBrought
       ? `${plural(report.tasksBrought, 'task')} in ${plural(report.notesWithTasks ?? 0, 'note')} brought as checklists`
@@ -566,9 +569,11 @@ function OutcomeRow({ outcome }: { outcome: ImportOutcome }) {
       ? `${plural(report.shortcutsNowhere, 'shortcut')} that ${report.shortcutsNowhere === 1 ? 'leads' : 'lead'} to something Evernote has no more, or that is not in the library`
       : null,
   ].filter(Boolean);
+  const partial =
+    report.notesFailed > 0 || report.notesIncomplete || report.notesStillIncomplete || report.cancelled;
   return (
-    <li className={report.notesFailed > 0 || report.notesIncomplete || report.cancelled ? 'partial' : ''}>
-      {report.notesFailed > 0 || report.notesIncomplete || report.cancelled ? <AlertTriangle /> : <Check />}
+    <li className={partial ? 'partial' : ''}>
+      {partial ? <AlertTriangle /> : <Check />}
       <div>
         <strong>{outcome.fileName}</strong>
         <p>{facts.join('; ')}.</p>

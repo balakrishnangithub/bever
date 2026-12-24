@@ -33,7 +33,7 @@ use crate::{
     error::{BeverError, FileTrouble, Result},
     models::{Note, Notebook, Stack, SyncReport},
     repository::{
-        default_notebook, insert_note, note_with, reindex_note, sorted_json, unindex_note,
+        default_notebook, insert_note, note_with, reindex_note, replace_note, sorted_json,
     },
     resources::mark_ocr_pending,
 };
@@ -1019,8 +1019,8 @@ fn apply_remote_note(
         }
     }
 
-    // Replacing the row would otherwise lose what only this device knows:
-    // text it recognised in images, and which import the note came from.
+    // Its attachments are put in anew, which would otherwise lose the text
+    // this device recognised in them.
     let recognised = transaction
         .prepare("SELECT sha256, recognition_text, ocr_state, recognition_xml FROM resources WHERE note_id = ?1 AND ocr_state IN (2, 3)")?
         .query_map([&remote.id], |row| {
@@ -1030,12 +1030,6 @@ fn apply_remote_note(
                 row.get::<_, i64>(2)?,
                 row.get::<_, Option<String>>(3)?,
             ))
-        })?
-        .collect::<std::result::Result<Vec<_>, _>>()?;
-    let imports = transaction
-        .prepare("SELECT import_key, imported_at FROM import_sources WHERE note_id = ?1")?
-        .query_map([&remote.id], |row| {
-            Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
         })?
         .collect::<std::result::Result<Vec<_>, _>>()?;
 
@@ -1067,14 +1061,10 @@ fn apply_remote_note(
             }
         }
     }
-    unindex_note(&transaction, &note.id)?;
-    transaction.execute("DELETE FROM notes WHERE id = ?1", [&note.id])?;
-    insert_note(&transaction, &note)?;
-    for (import_key, imported_at) in imports {
-        transaction.execute(
-            "INSERT OR IGNORE INTO import_sources(import_key, note_id, imported_at) VALUES (?1, ?2, ?3)",
-            params![import_key, note.id, imported_at],
-        )?;
+    if local.is_some() {
+        replace_note(&transaction, &note)?;
+    } else {
+        insert_note(&transaction, &note)?;
     }
     let mut restored_text = false;
     for (sha256, text, state, xml) in recognised {

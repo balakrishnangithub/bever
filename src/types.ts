@@ -300,6 +300,7 @@ export interface ImportReport {
   notesFailed: number;
   /** Only from the Evernote application: notes imported without attachments it does not have. */
   notesIncomplete?: number;
+  notesStillIncomplete?: number;
   /** Only from the Evernote application: tags placed under the tags they are under there. */
   tagsNested?: number;
   /** Only from the Evernote application: shortcuts it has that were added here. */
@@ -404,6 +405,7 @@ export interface EvernoteImportReport {
   notesFailed: number;
   /** Notes imported without attachments Evernote does not have on this computer. */
   notesIncomplete: number;
+  notesStillIncomplete: number;
   /** Tags placed under the tags they are under in Evernote. */
   tagsNested: number;
   /** Shortcuts Evernote has that were added here. */

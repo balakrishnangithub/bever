@@ -1031,6 +1031,44 @@ pub(crate) fn insert_note(connection: &Connection, note: &Note) -> Result<()> {
             note.revision,
         ],
     )?;
+    insert_parts(connection, note)
+}
+
+/// Puts `note` in the place of the note with its identifier. The note's row
+/// stays, and with it what only this device has of the note and what does
+/// not come with another form of it: the forms kept of it earlier, with the
+/// attachments they had, and which imports it came from.
+pub(crate) fn replace_note(connection: &Connection, note: &Note) -> Result<()> {
+    unindex_note(connection, &note.id)?;
+    crate::versions::hold_attachments(connection, note)?;
+    connection.execute("DELETE FROM resources WHERE note_id = ?1", [&note.id])?;
+    connection.execute("DELETE FROM note_tags WHERE note_id = ?1", [&note.id])?;
+    let replaced = connection.execute(
+        "UPDATE notes SET notebook_id = ?2, title = ?3, content_html = ?4, original_enml = ?5, plain_text = ?6, created_at = ?7, updated_at = ?8, deleted_at = ?9, attributes_json = ?10, evernote_guid = ?11, revision = ?12, dirty = 1 WHERE id = ?1",
+        params![
+            note.id,
+            note.notebook_id,
+            note.title,
+            note.content_html,
+            note.original_enml,
+            note.plain_text,
+            note.created_at,
+            note.updated_at,
+            note.deleted_at,
+            serde_json::to_string(&note.attributes)?,
+            note.evernote_guid,
+            note.revision,
+        ],
+    )?;
+    if replaced == 0 {
+        return Err(BeverError::NotFound(format!("note {}", note.id)));
+    }
+    insert_parts(connection, note)
+}
+
+/// The tags and attachments of a note whose row is there, and its place in
+/// the index.
+fn insert_parts(connection: &Connection, note: &Note) -> Result<()> {
     for tag in &note.tags {
         if tag.trim().is_empty() {
             continue;
@@ -1152,12 +1190,6 @@ fn replace_imported(
     mut note: Note,
     import_key: &str,
 ) -> Result<Note> {
-    let imports = connection
-        .prepare("SELECT import_key, imported_at FROM import_sources WHERE note_id = ?1")?
-        .query_map([&earlier.id], |row| {
-            Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
-        })?
-        .collect::<std::result::Result<Vec<_>, _>>()?;
     // Text this device recognised in pictures that are still in the note.
     let recognised = connection
         .prepare("SELECT sha256, recognition_text, ocr_state, recognition_xml FROM resources WHERE note_id = ?1 AND ocr_state IN (2, 3)")?
@@ -1174,25 +1206,20 @@ fn replace_imported(
     note.notebook_id = earlier.notebook_id.clone();
     note.deleted_at = earlier.deleted_at;
     note.revision = earlier.revision + 1;
+    // The picture chosen for the note and its pin are not part of what is
+    // imported, so what is imported cannot say that they are gone.
+    note.attributes = crate::marks::with_marks_of(&earlier.attributes, &note.attributes);
     if note.evernote_guid.is_none() {
         note.evernote_guid = earlier.evernote_guid.clone();
     }
     for resource in &mut note.resources {
         resource.note_id = note.id.clone();
     }
-    unindex_note(connection, &note.id)?;
-    connection.execute("DELETE FROM notes WHERE id = ?1", [&note.id])?;
-    // A note newly inserted is marked as changed, which is what sends this
-    // form to the other devices.
-    insert_note(connection, &note)?;
+    // Its revision is another one, which is what sends this form to the
+    // other devices.
+    replace_note(connection, &note)?;
     title_shortcut(connection, &note.id, &note.title)?;
     let now = Utc::now().timestamp_millis();
-    for (key, imported_at) in imports {
-        connection.execute(
-            "INSERT OR IGNORE INTO import_sources(import_key, note_id, imported_at) VALUES (?1, ?2, ?3)",
-            params![key, note.id, imported_at],
-        )?;
-    }
     connection.execute(
         "INSERT OR IGNORE INTO import_sources(import_key, note_id, imported_at) VALUES (?1, ?2, ?3)",
         params![import_key, note.id, now],

@@ -21,6 +21,7 @@ use serde_json::Value;
 use crate::{
     db::Library,
     error::{BeverError, Result},
+    marks::{with_marks_of, without_marks},
     models::{Note, NoteVersion},
     repository::{blob_referenced, note_with, store_note_form, NoteForm},
 };
@@ -129,7 +130,12 @@ impl Library {
                 }
             }
         }
-        let attributes: Value = serde_json::from_str(&attributes)?;
+        // Whether the note is pinned, and the picture chosen for it, are not
+        // the form's.
+        let attributes: Value = with_marks_of(
+            &now.attributes,
+            &without_marks(&serde_json::from_str(&attributes)?),
+        );
         let tags: Vec<String> = serde_json::from_str(&tags)?;
         store_note_form(
             &transaction,
@@ -212,6 +218,28 @@ impl Library {
         }
         Ok(())
     }
+}
+
+/// Before `note` takes the place of what is stored under its identifier:
+/// sets aside the attachments that it does not have and that a form kept of
+/// the note had, so that the form can still be put back whole.
+pub(crate) fn hold_attachments(connection: &Connection, note: &Note) -> Result<()> {
+    let versions = connection
+        .prepare("SELECT id FROM note_versions WHERE note_id = ?1")?
+        .query_map([&note.id], |row| row.get::<_, i64>(0))?
+        .collect::<std::result::Result<Vec<_>, _>>()?;
+    let mut had = HashSet::new();
+    for version in versions {
+        had.extend(attachments_of(connection, version)?.into_iter().flatten());
+    }
+    for attachment in had {
+        if note.resources.iter().any(|on| on.id == attachment) {
+            connection.execute("DELETE FROM kept_resources WHERE id = ?1", [&attachment])?;
+        } else {
+            move_attachment(connection, &attachment, "resources", "kept_resources")?;
+        }
+    }
+    Ok(())
 }
 
 /// The attachments the note had when this form of it was kept, by their

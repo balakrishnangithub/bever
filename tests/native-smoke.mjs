@@ -421,6 +421,10 @@ try {
   // The window is in front, so that the key goes to it: with a library that
   // has nothing to click on, nothing has yet brought it there.
   await page.bringToFront();
+  // A key sent in the first moments, before the window has the keyboard and
+  // has drawn, reaches nothing: about one start in ten.
+  await page.waitForFunction(() => document.hasFocus());
+  await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => setTimeout(done, 100))));
   await page.keyboard.press('Control+n');
   await page.getByLabel('Note title').fill('Native smoke note');
   await page.locator('.note-prose').click();

@@ -23,6 +23,15 @@ const OCR_DONE: i64 = 2;
 const OCR_FAILED: i64 = 3;
 
 impl Library {
+    /// How many attachments a note has.
+    pub(crate) fn attachments_of_note(&self, note_id: &str) -> Result<u64> {
+        Ok(self.connection.lock().query_row(
+            "SELECT count(*) FROM resources WHERE note_id = ?1",
+            [note_id],
+            |row| row.get(0),
+        )?)
+    }
+
     /// Stores an attachment for a note without changing the note's content;
     /// the caller places the matching `<en-media>` element where it belongs.
     /// Attaching identical bytes to the same note again returns the existing

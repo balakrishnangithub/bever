@@ -3,10 +3,11 @@
 //!
 //! ```text
 //! cargo run --release -p bever-core --example import_evernote_local -- \
-//!     <library folder> [notebook name]...
+//!     [--without-missing] <library folder> [notebook name]...
 //! ```
 //!
-//! With no names, every notebook is imported. Evernote's files are only
+//! With no names, every notebook is imported. With `--without-missing` a note
+//! comes without the attachments Evernote does not have on this computer. Evernote's files are only
 //! read. `EVERNOTE_DATA_DIR` names another folder of Evernote data than the
 //! system's own.
 
@@ -18,9 +19,14 @@ use bever_core::{
 };
 
 fn main() -> Result<()> {
-    let mut arguments = std::env::args().skip(1);
+    let (flags, arguments): (Vec<String>, Vec<String>) = std::env::args()
+        .skip(1)
+        .partition(|argument| argument == "--without-missing");
+    let mut arguments = arguments.into_iter();
     let Some(library_dir) = arguments.next() else {
-        eprintln!("usage: import_evernote_local <library folder> [notebook name]...");
+        eprintln!(
+            "usage: import_evernote_local [--without-missing] <library folder> [notebook name]..."
+        );
         std::process::exit(2);
     };
     let names: Vec<String> = arguments.collect();
@@ -53,7 +59,9 @@ fn main() -> Result<()> {
         &library,
         account,
         ids.as_deref(),
-        LocalImportOptions::default(),
+        LocalImportOptions {
+            without_missing_attachments: !flags.is_empty(),
+        },
         &AtomicBool::new(false),
         |progress| {
             if last.elapsed().as_secs() >= 5 {

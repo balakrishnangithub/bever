@@ -176,6 +176,10 @@ pub struct LocalImportReport {
     /// Of the imported and updated notes, those that came without
     /// attachments Evernote does not have on this computer.
     pub notes_incomplete: u64,
+    /// Notes that are here from an earlier import without attachments
+    /// Evernote does not have on this computer, which it has still not.
+    #[serde(default)]
+    pub notes_still_incomplete: u64,
     pub resources_imported: u64,
     pub bytes_imported: u64,
     pub images_queued: u64,
@@ -1175,6 +1179,8 @@ pub fn import_local(
     // by name.
     let mut left_out: Vec<String> = Vec::new();
     let mut without: Vec<String> = Vec::new();
+    // Notes that came so earlier, and are so still.
+    let mut still_without: Vec<String> = Vec::new();
     let mut not_downloaded = 0u64;
     let mut unreadable: Vec<String> = Vec::new();
     // Notes whose text names attachments that Evernote does not have.
@@ -1232,6 +1238,16 @@ pub fn import_local(
                     let result =
                         library.import_local_note(note, &notebook_id, run_mark, missing > 0)?;
                     let arrived = !matches!(result, ImportNoteResult::Duplicate(_));
+                    // An earlier import may have had the attachments, and
+                    // the note then has them.
+                    if let ImportNoteResult::Duplicate(here) = &result {
+                        if missing > 0 && library.attachments_of_note(here)? < attachments {
+                            report.notes_still_incomplete += 1;
+                            if still_without.len() < NAMED {
+                                still_without.push(named(&row.title, &name));
+                            }
+                        }
+                    }
                     if arrived && tasks > 0 {
                         report.tasks_brought += tasks;
                         report.notes_with_tasks += 1;
@@ -1317,6 +1333,17 @@ pub fn import_local(
             report.notes_incomplete,
             if one { "note was" } else { "notes were" },
             listed(&without, report.notes_incomplete),
+            if one { "it" } else { "them" },
+            if one { "it" } else { "each of them" },
+        ));
+    }
+    if report.notes_still_incomplete > 0 {
+        let one = report.notes_still_incomplete == 1;
+        report.warnings.push(format!(
+            "{} {} here since an earlier import without attachments that Evernote still does not have on this computer: {}. To complete {}, open {} in Evernote while online, wait until the attachments are shown, then import again.",
+            report.notes_still_incomplete,
+            if one { "note is" } else { "notes are" },
+            listed(&still_without, report.notes_still_incomplete),
             if one { "it" } else { "them" },
             if one { "it" } else { "each of them" },
         ));

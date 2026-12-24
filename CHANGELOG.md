@@ -1,5 +1,35 @@
 # Changelog
 
+## 1.12.1 — 2026-12-25
+
+Importing from Evernote again no longer takes away what it does not bring, and says each time which notes are still not whole. The headings of a note can be gone through with a mouse as with a finger.
+
+### Changed
+
+- **The headings of a note, with a mouse.** The faint marks at the edge of a note are now the tab a telephone has, beside the scroll bar. It moves along with the note. While it or the scroll bar is dragged, the note's headings are listed beside it and the one the note is at is marked; the list also opens under the pointer that rests on the tab, and by Enter. While the note is moved by the wheel or by keys, the tab names the heading the note is at and leaves the text free.
+
+### Fixed
+
+- **A note brought up to date by a later import lost its pin and the picture chosen for it.** The newer form from Evernote took the place of the whole note, and what is said about the note beside what is in it went with the old one. It was not brought again either, since each pin is offered once. Both now stay. A library in which this has happened gets them back, in their order, with the next import from Evernote on this computer, one time; what is taken down after that stays down.
+- **The earlier versions kept of a note were lost when a newer form of it arrived**, from Evernote or from another device. They now stay, with the attachments they had, so that what was there before can be gone back to.
+- Putting an earlier version of a note back no longer unpins it.
+- **Highlighted text with a colour of its own was drawn in the note's ink** where it was bold as well, or a link. That came with 1.12.0, which made highlighted text readable on a dark screen. The note itself was not changed.
+- **A note that came without attachments Evernote does not have on the computer was named only once.** Every later import passed it over in silence. It is now named each time, until it is whole.
+
+### Compatibility
+
+Nothing changes in a library or in the folder of a storage.
+
+### What was verified
+
+- The interface's tests (356), the core's (245, and 13 round trips) and the shell's (29), and the browser check, with a step for the headings under a mouse and one for the colour of highlighted text.
+- **The built Windows application**: 35 checks, and 24 of synchronization.
+- **Against Evernote's own data**, for a library of 4,845 notes: a copy of a library that had lost three pins and a thumbnail got them back, in their order, by importing again; and a new import has every note with its title, dates, notebook, tags, tasks and text, and 7,805 files of attachments that have the hash they are kept under. Five notes lack attachments that Evernote does not have on that computer, and are named. How the notes are drawn was held against their markup, letter by letter: of 4,600 without a clipping 4,135 lose nothing of their look, where it was 4,117 of 4,591 with 1.10.0.
+
+### Not verified
+
+- The Android package is built, and was not tried on a device. What is new in it is the core's part; the handle with the headings is as it was.
+
 ## 1.12.0 — 2026-12-25
 
 Notes can be counted by when they were written, a note to link to can be looked for with everything the list of notes can be searched and filtered with, and photos in HEIF are shown. All notes of a long list can be selected at once. On a telephone, a note is made larger from edge to edge, and the handle it is scrolled by shows its headings.

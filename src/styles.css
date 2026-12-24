@@ -1657,9 +1657,14 @@ kbd {
 }
 /* A highlight keeps its pale colour on a dark screen, where the light text
    of the note could not be read on it. Text with a colour of its own keeps
-   that: it is in a span, around the highlight or in it. */
-.note-prose :not(span) > mark[data-color] {
+   that, however far around the highlight, or in it, the colour is given. */
+:root[data-theme='dark'] .note-prose mark[data-color]:not([style^='color:'] *, [style*='; color:'] *) {
   color: #1f1b17 !important;
+}
+@media (prefers-color-scheme: dark) {
+  :root[data-theme='system'] .note-prose mark[data-color]:not([style^='color:'] *, [style*='; color:'] *) {
+    color: #1f1b17 !important;
+  }
 }
 .note-prose hr {
   margin: 24px 0;
@@ -6866,51 +6871,49 @@ span.stack-toggle {
 .list-scroller.dragging .note-outline-tab {
   border-color: var(--accent);
 }
-.note-outline-marks {
-  position: absolute;
-  top: 50%;
-  right: 13px;
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  gap: 7px;
-  max-height: 70%;
-  padding: 9px 5px;
+/* With a mouse the tab is beside the scroll bar, smaller, and never gone. */
+@media not all and (pointer: coarse) {
+  .note-outline .list-scroller {
+    right: 13px;
+    width: 30px;
+    opacity: 0.55;
+    pointer-events: auto;
+    user-select: none;
+  }
+  .note-outline .list-scroller:has(.note-outline-tab) {
+    width: 30px;
+  }
+  .note-outline .list-scroller:is(.showing, :hover, :focus-within) {
+    opacity: 1;
+  }
+  .note-outline-tab {
+    width: 28px;
+    padding: 0 6px 0 0;
+    border-right: 1px solid var(--line);
+    border-radius: 14px 5px 5px 14px;
+    cursor: grab;
+  }
+  .list-scroller.dragging .note-outline-tab {
+    cursor: grabbing;
+  }
+}
+.note-outline-at {
+  max-width: min(280px, 60vw);
   overflow: hidden;
-  border-radius: 8px;
-  transform: translateY(-50%);
+  text-overflow: ellipsis;
 }
-.note-outline-marks i {
-  flex: none;
-  width: 14px;
-  height: 2px;
-  border-radius: 1px;
-  background: color-mix(in srgb, var(--ink) 26%, transparent);
-}
-.note-outline-marks i.level-2 {
-  width: 11px;
-}
-.note-outline-marks i.level-3 {
-  width: 8px;
-}
-.note-outline-marks i.level-4 {
-  width: 6px;
-}
-.note-outline-marks i.at {
-  background: var(--accent);
-}
-/* The list is in the middle of the height there is, wherever the handle is:
-   it does not move while the handle does. */
+/* The list is beside the handle all the way: at the top with it, and at the
+   bottom. */
 .note-outline-list {
   position: absolute;
   top: 8px;
-  right: 34px;
+  right: 46px;
   bottom: 8px;
-  display: flex;
-  align-items: center;
   pointer-events: none;
 }
 .note-outline-list ol {
+  position: absolute;
+  right: 0;
   width: max-content;
   max-width: min(300px, 68vw);
   max-height: 100%;
@@ -6929,11 +6932,6 @@ span.stack-toggle {
 @media (pointer: coarse) {
   .note-outline-list {
     right: 52px;
-    display: block;
-  }
-  .note-outline-list ol {
-    position: absolute;
-    right: 0;
   }
 }
 .note-outline-list button {

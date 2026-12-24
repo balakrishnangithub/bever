@@ -352,6 +352,27 @@ fn a_discarded_change_that_added_an_attachment_is_not_sent() {
 }
 
 #[test]
+fn a_change_that_arrives_leaves_the_forms_kept_here() {
+    let remote = MemoryRemote::new();
+    let (first, second) = (Device::new(), Device::new());
+    let id = first.add("Shared", "As it was", &[]);
+    first.sync(&remote);
+    second.sync(&remote);
+    let here = essence(&second.note(&id));
+    let kept = second.library.keep_note_version(&id).unwrap().unwrap();
+
+    first.edit(&id, "Shared", "Changed elsewhere", &[]);
+    first.sync(&remote);
+    assert_eq!(second.sync(&remote).pulled, 1);
+    assert!(second.note(&id).content_html.contains("Changed elsewhere"));
+    // What was here before it came can still be gone back to.
+    let forms = second.library.note_versions(&id).unwrap();
+    assert_eq!(forms.iter().map(|form| form.id).collect::<Vec<_>>(), [kept]);
+    let restored = second.library.restore_note_version(&id, kept).unwrap();
+    assert_eq!(essence(&restored), here);
+}
+
+#[test]
 fn notes_are_uploaded_together() {
     let remote = MemoryRemote::new();
     let (first, second) = (Device::new(), Device::new());

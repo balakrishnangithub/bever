@@ -1,0 +1,1 @@
+Fixed: a note brought up to date by importing again, or by synchronization, keeps the earlier versions of it, and with an import its pin and its chosen thumbnail. Highlighted text keeps a colour of its own. Notes that lack attachments are named by every import.

@@ -2164,6 +2164,7 @@ export const browserApi: BeverApi = {
       notesSkipped: 0,
       notesFailed: withoutMissing ? 1 : 2,
       notesIncomplete: withoutMissing ? 1 : 0,
+      notesStillIncomplete: 0,
       resourcesImported: withoutMissing ? 751 : 750,
       bytesImported: 67500000,
       imagesQueued: 0,

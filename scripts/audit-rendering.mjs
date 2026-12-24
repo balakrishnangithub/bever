@@ -29,7 +29,8 @@ const require = createRequire(join(root, 'package.json'));
 const { chromium } = require('@playwright/test');
 const [library, out, first = '0', count = '100000'] = process.argv.slice(2);
 const LOOK = readFileSync(join(here, 'audit-look.js'), 'utf8');
-const port = 9347;
+// Another port for each, and several can go through parts of the library at once.
+const port = Number(process.env.AUDIT_PORT ?? 9347);
 const work = mkdtempSync(join(tmpdir(), 'bever-render-'));
 const application = spawn(join(root, 'target/release/bever.exe'), [], {
   cwd: root,

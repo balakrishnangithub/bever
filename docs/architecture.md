@@ -29,7 +29,7 @@ The browser adapter in `src/lib/browserApi.ts` exists only to exercise the inter
 - `db.rs`: schema, SQLite pragmas, settings, device identity.
 - `repository.rs`: notes — create, save, list, copy, trash, delete, import, and the search-index entry of each.
 - `organize.rs`: notebooks, stacks, tags, and shortcuts, including the deletion records that synchronization carries.
-- `marks.rs`: what is said about a note without being part of it: the picture that stands for it in a list, and that it is pinned to its notebook. Both are kept under the note's `application-data`, so they travel with it; setting one is not an edit.
+- `marks.rs`: what is said about a note without being part of it: the picture that stands for it in a list, and that it is pinned to its notebook. Both are kept under the note's `application-data`, so they travel with it; setting one is not an edit. A form of the note that takes its place, from an import, is given the marks the note has here (`with_marks_of`).
 - `resources.rs`: attachments of a note and the text-recognition queue.
 - `search.rs`: parsed query operators, parameterized SQL, and the order of what a search found.
 - `links.rs`: which note leads to which, kept in a table beside the notes, and the graph of them.

@@ -7,6 +7,8 @@
 //! change stays as it is, and an import still knows the note as the one it
 //! brought: a note that only had its picture chosen or was pinned here has
 //! not been changed here.
+use std::collections::HashMap;
+
 use chrono::Utc;
 use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::{Map, Value};
@@ -22,6 +24,8 @@ const KEYS: [&str; 2] = [THUMBNAIL_KEY, PINNED_KEY];
 const DATA: &str = "application-data";
 /// The setting that holds the marks an import has offered before.
 const OFFERED: &str = "import.marks-offered";
+/// The setting that says that marks lost up to 1.12.0 were offered again.
+const MENDED: &str = "import.marks-mended";
 
 /// What another application says about one of its notes.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -77,6 +81,17 @@ pub(crate) fn without_marks(attributes: &Value) -> Value {
     })
 }
 
+/// `attributes` with the marks that `earlier` has. A form of a note that takes
+/// an earlier one's place says nothing of what was said about the note here.
+pub(crate) fn with_marks_of(earlier: &Value, attributes: &Value) -> Value {
+    KEYS.iter().fold(attributes.clone(), |attributes, key| {
+        match mark(earlier, key) {
+            Some(value) => with_mark(&attributes, key, Some(value)),
+            None => attributes,
+        }
+    })
+}
+
 pub(crate) fn has_marks(attributes: &Value) -> bool {
     KEYS.iter().any(|key| mark(attributes, key).is_some())
 }
@@ -93,6 +108,26 @@ fn pinned_in(attributes: &Value, notebook_id: &str) -> bool {
     mark(attributes, PINNED_KEY)
         .and_then(|pin| pin.strip_prefix(notebook_id))
         .is_some_and(|rest| rest.starts_with(' '))
+}
+
+/// The note here that another application knows by `guid`: its identifier,
+/// its notebook and its attributes.
+fn known_as(connection: &Connection, guid: &str) -> Result<Option<(String, String, Value)>> {
+    let here: Option<(String, String, String)> = connection
+        .query_row(
+            "SELECT id, notebook_id, attributes_json FROM notes
+             WHERE evernote_guid = ?1 COLLATE NOCASE AND deleted_at IS NULL
+             ORDER BY updated_at DESC LIMIT 1",
+            [guid],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .optional()?;
+    Ok(match here {
+        Some((id, notebook, attributes)) => {
+            Some((id, notebook, serde_json::from_str(&attributes)?))
+        }
+        None => None,
+    })
 }
 
 const PIN_SQL: &str = "json_extract(n.attributes_json, '$.\"application-data\".\"bever.pinned\"')";
@@ -251,8 +286,13 @@ impl Library {
         if marks.is_empty() {
             return Ok((0, 0));
         }
-        let mut offered: Vec<String> = self
-            .setting(OFFERED)?
+        let stored = self.setting(OFFERED)?;
+        // Up to 1.12.0 a note that was brought up to date by a later import
+        // lost its marks, and they were not offered a second time. In a
+        // library that has imported with such a version, notes imported more
+        // than once are offered theirs again, one time.
+        let mending = stored.is_some() && self.setting(MENDED)?.is_none();
+        let mut offered: Vec<String> = stored
             .and_then(|offered| serde_json::from_str(&offered).ok())
             .unwrap_or_default();
         let before = offered.len();
@@ -260,54 +300,68 @@ impl Library {
         {
             let mut connection = self.connection.lock();
             let transaction = connection.transaction()?;
-            // Just under the present, in their order: a note pinned here
-            // from now on stands above those that came pinned.
-            let base = Utc::now().timestamp_millis() - 100_000;
+            let mut offers = |offer: String, note_id: &str| -> Result<bool> {
+                if !offered.contains(&offer) {
+                    offered.push(offer);
+                    return Ok(true);
+                }
+                Ok(mending
+                    && transaction.query_row(
+                        "SELECT count(*) > 1 FROM import_sources WHERE note_id = ?1",
+                        [note_id],
+                        |row| row.get(0),
+                    )?)
+            };
+            // Where the pins of a notebook begin: as the pins that came
+            // before have it, so that one that comes later has the place
+            // among them that it has there. Otherwise just under the
+            // present: a note pinned here from now on stands above.
+            let mut bases = HashMap::<String, i64>::new();
             for marks in marks {
-                let here: Option<(String, String, String)> = transaction
-                    .query_row(
-                        "SELECT id, notebook_id, attributes_json FROM notes
-                         WHERE evernote_guid = ?1 COLLATE NOCASE AND deleted_at IS NULL
-                         ORDER BY updated_at DESC LIMIT 1",
-                        [&marks.evernote_guid],
-                        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-                    )
-                    .optional()?;
-                let Some((id, notebook_id, attributes)) = here else {
+                let (Some(place), Some((_, notebook, attributes))) =
+                    (marks.pinned, known_as(&transaction, &marks.evernote_guid)?)
+                else {
                     continue;
                 };
-                let attributes: Value = serde_json::from_str(&attributes)?;
+                if let Some(at) = mark(&attributes, PINNED_KEY)
+                    .and_then(|pin| pin.strip_prefix(notebook.as_str()))
+                    .and_then(|at| at.trim_start().parse::<i64>().ok())
+                {
+                    bases
+                        .entry(notebook)
+                        .and_modify(|base| *base = (*base).min(at - place))
+                        .or_insert(at - place);
+                }
+            }
+            let new_base = Utc::now().timestamp_millis() - 100_000;
+            for marks in marks {
+                let Some((id, notebook_id, attributes)) =
+                    known_as(&transaction, &marks.evernote_guid)?
+                else {
+                    continue;
+                };
                 if let Some(thumbnail) = &marks.thumbnail {
                     let offer = format!("{} thumbnail {thumbnail}", marks.evernote_guid);
-                    if !offered.contains(&offer) {
-                        offered.push(offer);
-                        if mark(&attributes, THUMBNAIL_KEY).is_none() {
-                            let value = if thumbnail.is_empty() {
-                                NO_THUMBNAIL
-                            } else {
-                                thumbnail
-                            };
-                            thumbnails += u64::from(write_mark(
-                                &transaction,
-                                &id,
-                                THUMBNAIL_KEY,
-                                Some(value),
-                            )?);
-                        }
+                    if offers(offer, &id)? && mark(&attributes, THUMBNAIL_KEY).is_none() {
+                        let value = if thumbnail.is_empty() {
+                            NO_THUMBNAIL
+                        } else {
+                            thumbnail
+                        };
+                        thumbnails +=
+                            u64::from(write_mark(&transaction, &id, THUMBNAIL_KEY, Some(value))?);
                     }
                 }
                 if let Some(place) = marks.pinned {
                     let offer = format!("{} pinned", marks.evernote_guid);
-                    if !offered.contains(&offer) {
-                        offered.push(offer);
-                        if !pinned_in(&attributes, &notebook_id) {
-                            pins += u64::from(write_mark(
-                                &transaction,
-                                &id,
-                                PINNED_KEY,
-                                Some(&pin(&notebook_id, base + place)),
-                            )?);
-                        }
+                    if offers(offer, &id)? && !pinned_in(&attributes, &notebook_id) {
+                        let base = bases.get(&notebook_id).copied().unwrap_or(new_base);
+                        pins += u64::from(write_mark(
+                            &transaction,
+                            &id,
+                            PINNED_KEY,
+                            Some(&pin(&notebook_id, base + place)),
+                        )?);
                     }
                 }
             }
@@ -316,6 +370,7 @@ impl Library {
         if offered.len() != before {
             self.set_setting(OFFERED, &serde_json::to_string(&offered)?)?;
         }
+        self.set_setting(MENDED, "1")?;
         Ok((thumbnails, pins))
     }
 }

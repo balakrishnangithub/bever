@@ -20,12 +20,18 @@ interface Place {
  * while the thing moves, shows how far down it is, and can be dragged to
  * any part of it.
  *
- * It is there only where the pointer is a finger. `length` is anything that
+ * It is there where the pointer is a finger, and with `mouse` under a mouse
+ * as well, beside the scroll bar. `length` is anything that
  * changes when the thing becomes longer or shorter without being resized.
  * With `fixed` the handle has that height, and does not say by its own how
  * much of the thing is in view.
  */
-export function useScrollHandle(scroller: RefObject<HTMLElement | null>, length?: unknown, fixed?: number) {
+export function useScrollHandle(
+  scroller: RefObject<HTMLElement | null>,
+  length?: unknown,
+  fixed?: number,
+  mouse = false,
+) {
   const [touch, setTouch] = useState(() => window.matchMedia('(pointer: coarse)').matches);
   const [place, setPlace] = useState<Place | null>(null);
   const [showing, setShowing] = useState(false);
@@ -33,6 +39,7 @@ export function useScrollHandle(scroller: RefObject<HTMLElement | null>, length?
   /** Where on the handle the finger took it. */
   const grip = useRef(0);
   const linger = useRef<number | undefined>(undefined);
+  const wanted = touch || mouse;
 
   useEffect(() => {
     const query = window.matchMedia('(pointer: coarse)');
@@ -43,7 +50,7 @@ export function useScrollHandle(scroller: RefObject<HTMLElement | null>, length?
 
   useEffect(() => {
     const list = scroller.current;
-    if (!touch || !list) return;
+    if (!wanted || !list) return;
     let frame = 0;
     const measure = () => {
       const range = list.scrollHeight - list.clientHeight;
@@ -81,7 +88,7 @@ export function useScrollHandle(scroller: RefObject<HTMLElement | null>, length?
       window.cancelAnimationFrame(frame);
       window.clearTimeout(linger.current);
     };
-  }, [scroller, touch, length, fixed]);
+  }, [scroller, wanted, length, fixed]);
 
   const dragTo = (event: PointerEvent<HTMLElement>) => {
     const list = scroller.current;
@@ -93,8 +100,8 @@ export function useScrollHandle(scroller: RefObject<HTMLElement | null>, length?
     list.scrollTo({ top: share * (list.scrollHeight - list.clientHeight) });
   };
   return {
-    /** Null where no handle is wanted: under a mouse, or with nothing to scroll. */
-    place: touch ? place : null,
+    /** Null where no handle is wanted, or with nothing to scroll. */
+    place: wanted ? place : null,
     touch,
     showing: showing || dragging,
     dragging,

@@ -5070,6 +5070,135 @@ try {
     await context.close();
   }
 
+  // The headings of a note with a mouse: the tab beside the scroll bar.
+  {
+    // The bars are hidden from a browser without a window unless asked for.
+    const drawn = await chromium.launch({ channel: 'msedge', ignoreDefaultArgs: ['--hide-scrollbars'] });
+    const desk = await drawn.newPage({ viewport: { width: 1280, height: 800 } });
+    desk.on('pageerror', (error) => errors.push(error.message));
+    desk.on('console', (message) => {
+      if (message.type() === 'error') errors.push(message.text());
+    });
+    await desk.goto('http://127.0.0.1:7100/', { waitUntil: 'domcontentloaded' });
+    await desk.locator('.loading-screen').waitFor({ state: 'detached', timeout: 90000 });
+    await desk.keyboard.press('Control+n');
+    await desk.locator('.note-prose').click();
+    for (let part = 1; part <= 6; part += 1) {
+      await desk.keyboard.type(`${part % 2 ? '#' : '##'} Part ${part}`);
+      await desk.keyboard.press('Enter');
+      for (let line = 0; line < 9; line += 1) {
+        await desk.keyboard.type('Words of it.');
+        await desk.keyboard.press('Enter');
+      }
+    }
+    const column = desk.locator('.document-column');
+    await column.evaluate((element) => {
+      document.activeElement.blur();
+      element.scrollTop = 0;
+    });
+    const list = desk.locator('.note-outline-list');
+    const tab = desk.getByRole('button', { name: 'Headings of this note' });
+    const now = list.locator('[aria-current]');
+    const box = await column.boundingBox();
+    await desk.mouse.move(box.x + 200, box.y + 300);
+    // At rest the tab is there, and covers nothing else.
+    await expect(tab).toBeVisible();
+    await expect(list).toHaveCount(0);
+    await desk.waitForTimeout(1700);
+    await desk.screenshot({ path: 'test-results/bever-desk-outline-rest.png' });
+    const bar = await column.evaluate((element) => element.offsetWidth - element.clientWidth);
+    expect(bar).toBeGreaterThan(4);
+    const beside = await tab.boundingBox();
+    expect(beside.x + beside.width).toBeLessThanOrEqual(box.x + box.width - bar);
+
+    // Moved by the wheel, it goes along and names the heading.
+    await desk.mouse.wheel(0, 800);
+    await expect(desk.locator('.note-outline-at')).toHaveText(/^Part [23]$/);
+    await expect(list).toHaveCount(0);
+    await desk.screenshot({ path: 'test-results/bever-desk-outline-wheel.png' });
+    expect((await tab.boundingBox()).y).toBeGreaterThan(beside.y + 20);
+    await expect(desk.locator('.note-outline-at')).toHaveCount(0, { timeout: 4000 });
+
+    // The scroll bar dragged: every heading has its turn in the list.
+    await column.evaluate((element) => element.scrollTo({ top: 0 }));
+    await desk.waitForTimeout(200);
+    const onBar = box.x + box.width - bar / 2;
+    const dragAlong = async (x, from, to) => {
+      const seen = [];
+      await desk.mouse.move(x, from);
+      await desk.mouse.down();
+      for (let y = from; y <= to; y += 14) {
+        await desk.mouse.move(x, y);
+        await desk.waitForTimeout(40);
+        const heading = (await now.count()) ? await now.innerText() : '';
+        if (heading && heading !== seen.at(-1)) seen.push(heading);
+        if (seen.length === 3)
+          await desk.screenshot({ path: `test-results/bever-desk-outline-${Math.round(x)}.png` });
+      }
+      return seen;
+    };
+    const parts = ['Part 2', 'Part 3', 'Part 4', 'Part 5', 'Part 6'];
+    expect((await dragAlong(onBar, box.y + 30, box.y + box.height)).slice(-5)).toEqual(parts);
+    await desk.mouse.up();
+    await desk.mouse.move(box.x + 200, box.y + 300);
+    await expect(list).toHaveCount(0);
+
+    // So has the tab, dragged; and the list stays to be pressed in.
+    await column.evaluate((element) => element.scrollTo({ top: 0 }));
+    await desk.waitForTimeout(200);
+    const grip = await tab.boundingBox();
+    const seen = await dragAlong(grip.x + grip.width / 2, grip.y + grip.height / 2, box.y + box.height);
+    expect(seen.slice(-5)).toEqual(parts);
+    await desk.mouse.up();
+    await list.getByText('Part 3').click();
+    await expect(now).toHaveText('Part 3');
+    await expect
+      .poll(async () => (await desk.locator('.note-prose').getByText('Part 3').boundingBox()).y)
+      .toBeLessThan(box.y + 200);
+    expect(await desk.evaluate(() => getSelection().toString())).toBe('');
+    await desk.mouse.move(box.x + 200, box.y + 300);
+    await expect(list).toHaveCount(0);
+    // Rested on, it opens; by the keyboard too, and Escape closes it.
+    await tab.hover();
+    await expect(list.locator('ol')).toBeVisible();
+    await desk.mouse.move(box.x + 200, box.y + 300);
+    await expect(list).toHaveCount(0);
+    await tab.focus();
+    await desk.keyboard.press('Enter');
+    await expect(list.locator('ol')).toBeVisible();
+    await desk.keyboard.press('Escape');
+    await expect(list).toHaveCount(0);
+
+    // Highlighted text is dark on a dark screen, where the highlight stays
+    // pale; a colour of its own it keeps on both, bold or not.
+    await desk.keyboard.press('Control+n');
+    await desk.locator('.note-prose').click();
+    await desk.locator('.note-prose').evaluate((prose) => {
+      const data = new DataTransfer();
+      const pale = 'background-color: rgb(255, 239, 158)';
+      data.setData(
+        'text/html',
+        `<p><mark data-color="#ffef9e" style="${pale}">plain</mark> and <span style="color: rgb(200, 0, 0)"><b><mark data-color="#ffef9e" style="${pale}">red</mark></b></span></p>`,
+      );
+      prose.dispatchEvent(
+        new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }),
+      );
+    });
+    const inkOf = (words) =>
+      desk
+        .locator('.note-prose')
+        .getByText(words, { exact: true })
+        .evaluate((element) => getComputedStyle(element).color);
+    await expect(desk.locator('.note-prose mark')).toHaveCount(2);
+    const lightInk = await desk.locator('.note-prose').evaluate((prose) => getComputedStyle(prose).color);
+    expect([await inkOf('plain'), await inkOf('red')]).toEqual([lightInk, 'rgb(200, 0, 0)']);
+    await desk.evaluate(() => {
+      document.documentElement.dataset.theme = 'dark';
+    });
+    expect([await inkOf('plain'), await inkOf('red')]).toEqual(['rgb(31, 27, 23)', 'rgb(200, 0, 0)']);
+    await drawn.close();
+  }
+
   if (errors.length) throw new Error(`Browser errors:\n${errors.join('\n')}`);
   console.log('Visual and interaction checks passed.');
 } finally {

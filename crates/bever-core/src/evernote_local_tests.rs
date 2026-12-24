@@ -953,7 +953,16 @@ fn a_note_is_imported_without_what_evernote_lacks_when_asked_and_completed_later
         ),
         (0, 0, 2, 0)
     );
-    assert!(again.warnings.is_empty());
+    // But it is said, each time, or it would be forgotten.
+    assert_eq!(again.notes_still_incomplete, 1);
+    assert_eq!(again.warnings.len(), 1);
+    assert!(
+        again.warnings[0].starts_with(
+            "1 note is here since an earlier import without attachments that Evernote still does not have on this computer: “First note” in “Travel”."
+        ),
+        "{}",
+        again.warnings[0]
+    );
     assert_eq!(library.counts().unwrap().all, 2);
 
     // Once Evernote has the file, the whole note takes the place of the one
@@ -1002,6 +1011,8 @@ fn a_note_with_parts_missing_never_replaces_or_doubles_one_that_is_here() {
     );
     assert_eq!(library.counts().unwrap().all, 2);
     assert_eq!(note_titled(&library, "First note").resources.len(), 1);
+    // Nothing is missing here, so nothing is said of it.
+    assert_eq!(report.notes_still_incomplete, 0);
 
     // Not even when Evernote has a later form of the note.
     evernote
@@ -1727,4 +1738,118 @@ fn a_library_imported_before_gets_its_thumbnails_and_pins_by_importing_again() {
     assert!(note_titled(&library, "First note")
         .content_html
         .contains("Written here"));
+}
+
+/// The first note, changed in Evernote a minute after it was.
+fn change_in_evernote(evernote: &Evernote) {
+    evernote
+        .database
+        .execute(
+            "UPDATE Nodes_Note SET updated = updated + 60000 WHERE id = ?1",
+            [FIRST],
+        )
+        .unwrap();
+}
+
+#[test]
+fn a_note_brought_up_to_date_keeps_its_pin_its_picture_and_its_earlier_forms() {
+    use crate::models::{NO_THUMBNAIL, THUMBNAIL_KEY};
+
+    let evernote = Evernote::new();
+    evernote.marks();
+    let account = evernote.account();
+    let (_directory, library) = library();
+    import(&library, &account);
+    let first = note_titled(&library, "First note");
+    let kept = library.keep_note_version(&first.id).unwrap().unwrap();
+
+    change_in_evernote(&evernote);
+    let again = import(&library, &account);
+    assert_eq!((again.notes_updated, again.notes_skipped), (1, 1));
+    // They were never gone, so none is brought.
+    assert_eq!((again.thumbnails_brought, again.pins_brought), (0, 0));
+    assert_eq!(pinned_titles(&library), ["First note", "No title here"]);
+    let updated = note_titled(&library, "First note");
+    assert_eq!(updated.id, first.id);
+    assert_eq!(updated.updated_at, first.updated_at + 60_000);
+    assert_eq!(updated.attributes, first.attributes);
+    assert_eq!(
+        updated.attributes["application-data"][THUMBNAIL_KEY],
+        NO_THUMBNAIL
+    );
+    // The form kept of it is there, and can be put back with its attachment.
+    let forms = library.note_versions(&first.id).unwrap();
+    assert_eq!(forms.iter().map(|form| form.id).collect::<Vec<_>>(), [kept]);
+    let restored = library.restore_note_version(&first.id, kept).unwrap();
+    assert_eq!(restored.resources.len(), 1);
+    assert_eq!(restored.resources[0].id, first.resources[0].id);
+    assert_eq!(pinned_titles(&library), ["First note", "No title here"]);
+
+    // And it is still known as the note that was imported.
+    let third = import(&library, &account);
+    assert_eq!((third.notes_imported, third.notes_kept_both), (0, 0));
+}
+
+#[test]
+fn pins_lost_to_an_earlier_version_come_back_once_and_in_their_place() {
+    let evernote = Evernote::new();
+    evernote.marks();
+    // Both in one notebook, the first note under the second.
+    evernote
+        .database
+        .execute_batch(&format!(
+            "UPDATE Nodes_Note SET parent_Notebook_id = 'nb-1' WHERE id = '{SECOND}'"
+        ))
+        .unwrap();
+    let pinned = serde_json::json!({ "nb-1": [FIRST, SECOND] }).to_string();
+    evernote
+        .database
+        .execute(
+            "UPDATE Nodes_Preferences SET clientInfo = ?1",
+            [serde_json::json!({ "PINNED_NOTES_IN_NOTEBOOK": pinned }).to_string()],
+        )
+        .unwrap();
+    let account = evernote.account();
+    let (_directory, library) = library();
+    import(&library, &account);
+    let in_order = |library: &Library| {
+        let notebook = note_titled(library, "First note").notebook_id;
+        library
+            .list_notes(&NoteFilter {
+                notebook_id: Some(notebook),
+                ..NoteFilter::default()
+            })
+            .unwrap()
+            .notes
+            .into_iter()
+            .filter(|note| note.pinned)
+            .map(|note| note.title)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(in_order(&library), ["No title here", "First note"]);
+
+    // As 1.12.0 left it: the note was brought up to date, its marks were
+    // lost with that, and nothing says that they were offered again.
+    change_in_evernote(&evernote);
+    import(&library, &account);
+    let first = note_titled(&library, "First note");
+    let lose = |library: &Library| {
+        library
+            .set_pinned(std::slice::from_ref(&first.id), false)
+            .unwrap();
+    };
+    lose(&library);
+    library
+        .connection
+        .lock()
+        .execute("DELETE FROM settings WHERE key = 'import.marks-mended'", [])
+        .unwrap();
+    let mended = import(&library, &account);
+    assert_eq!(mended.pins_brought, 1);
+    assert_eq!(in_order(&library), ["No title here", "First note"]);
+
+    // Taken down here from now on, it stays down.
+    lose(&library);
+    assert_eq!(import(&library, &account).pins_brought, 0);
+    assert_eq!(in_order(&library), ["No title here"]);
 }
