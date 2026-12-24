@@ -1581,7 +1581,10 @@ fn local_midnight(day: NaiveDate) -> i64 {
         .from_local_datetime(&midnight)
         .earliest()
         // A zone can skip midnight on a daylight-saving change.
-        .map_or_else(|| midnight.and_utc().timestamp_millis(), |local| local.timestamp_millis())
+        .map_or_else(
+            || midnight.and_utc().timestamp_millis(),
+            |local| local.timestamp_millis(),
+        )
 }
 
 #[cfg(test)]
