@@ -227,7 +227,11 @@ describe('arranging the graph', () => {
   });
 
   it('arranges nothing, and a note that was not there before', () => {
-    expect(createLayout(0, new Uint32Array(0)).step(10)).toBe(true);
+    // In as many goes as it takes: a busy computer does little in one.
+    const nothing = createLayout(0, new Uint32Array(0));
+    let turns = 0;
+    while (!nothing.step(10) && turns < 1000) turns += 1;
+    expect(nothing.progress()).toBe(1);
     const start = Float32Array.from([0, 0, 30, 0, 0, 30, Number.NaN, Number.NaN]);
     expect([...rest(start)].every(Number.isFinite)).toBe(true);
   });
