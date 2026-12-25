@@ -159,3 +159,12 @@ export function textOfBytes(bytes: Uint8Array): string {
     return new TextDecoder('windows-1252').decode(bytes);
   }
 }
+
+/**
+ * Whether a photograph is one that a picture is made of first, to show it
+ * by: a phone's (HEIF), which no page can draw, and one as large as only a
+ * photograph of very many pixels is. The first time takes seconds.
+ */
+export function madeToBeShown(mime: string, name: string, size = 0): boolean {
+  return /^image\/hei[cf]/i.test(mime) || /\.hei[cf]$/i.test(name) || size > 8 * 1024 * 1024;
+}

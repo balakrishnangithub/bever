@@ -27,6 +27,7 @@ import { useBackCloses } from '../lib/useBackCloses';
 import { useModalFocus } from '../lib/useModalFocus';
 import { historyKey } from './historyKey';
 import { canvasPngSoon } from './canvasPng';
+import { wheelZoom } from '../lib/wheelZoom';
 import { leaveField } from '../lib/windowHeight';
 
 import {
@@ -258,7 +259,7 @@ export function SketchEditor({ bytes, blank, name, onSave, onClose }: Props) {
       event.preventDefault();
       if (event.ctrlKey || event.metaKey) {
         const box = element.getBoundingClientRect();
-        zoomAt(Math.exp(-event.deltaY * 0.0025), event.clientX - box.left, event.clientY - box.top);
+        zoomAt(wheelZoom(event), event.clientX - box.left, event.clientY - box.top);
       } else {
         setView((before) => ({
           ...before,

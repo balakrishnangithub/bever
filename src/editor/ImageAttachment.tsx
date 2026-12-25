@@ -28,6 +28,8 @@ interface Props {
   /** Opens the picture for drawing on. */
   onAnnotate: () => void;
   onMenu: (event: MouseEvent) => void;
+  /** Whether a picture to show it by may have to be made first, which takes seconds. */
+  prepared: boolean;
   /** The picture's file could not be loaded. */
   onMissing: () => void;
 }
@@ -54,11 +56,13 @@ export function ImageAttachment({
   found,
   onAnnotate,
   onMenu,
+  prepared,
   onMissing,
 }: Props) {
   const layout = readImageLayout(attributes);
   const box = useRef<HTMLSpanElement>(null);
   const [dragged, setDragged] = useState<number | null>(null);
+  const [drawn, setDrawn] = useState(false);
 
   const resize = (event: PointerEvent<HTMLSpanElement>) => {
     const picture = box.current;
@@ -125,11 +129,17 @@ export function ImageAttachment({
       style={style}
       data-drag-handle
     >
+      {prepared && !drawn && (
+        <span className="image-preparing" role="status" contentEditable={false}>
+          Preparing {name}…
+        </span>
+      )}
       <img
         src={url}
         alt={alt || name}
         style={layout.ratio ? { aspectRatio: String(layout.ratio) } : undefined}
         loading="lazy"
+        onLoad={() => setDrawn(true)}
         onError={onMissing}
       />
       {found && (

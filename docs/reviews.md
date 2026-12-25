@@ -99,6 +99,8 @@ Bever was looked at against four checklists that are not its own, on 2026-12-08,
 
 **For 1.12.1 (2026-12-25).** The same scans were run on the source of 1.12.1 and found nothing new; no package was added, removed or changed. It adds no command, no address and no file that is read: an import and a synchronization put a note's newer form in the place of the older one in the same row, where they deleted the row and made it anew.
 
+**For 1.13.0 (2026-12-25).** `cargo audit`, `cargo deny check`, `npm audit` and `npm audit signatures` were run on the source of 1.13.0 and found nothing new; no package was added, removed or changed. `osv-scanner` is run by GitHub. `gitleaks` was not run for this version; the changes were looked through for keys and passwords, and GitHub refuses a push that has one it knows. What 1.13.0 adds was read by hand for what it lets in. An export goes where the system's own dialog says, as before; a variable of the environment, `BEVER_EXPORT_FILE`, can answer in its place for the tests, which only what starts Bever can set. On Android the one document an export was writing is deleted when the export does not end, by the leave the person's choice of it gave. The reader of large HEIF photos (`heif_tiles.rs`) reads only where a file says its tiles are, with every place checked, and leaves the decoding to the decoder; some 4,900 files damaged at random did not stop it. The window now lets the gesture of two fingers through, which the page refuses wherever nothing of its own answers to it.
+
 ### Running them again
 
 ```sh

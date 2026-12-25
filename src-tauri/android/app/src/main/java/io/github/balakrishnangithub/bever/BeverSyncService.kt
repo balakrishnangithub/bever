@@ -66,7 +66,9 @@ class BeverSyncService : Service() {
       } else {
         @Suppress("DEPRECATION") Notification.Builder(context)
       }
-        .setSmallIcon(R.drawable.ic_sync)
+        .setSmallIcon(R.drawable.ic_notification)
+        // The brown of the logo, where Android gives the icon a colour.
+        .setColor(0xFFA3501E.toInt())
         .setContentTitle("Bever sync")
         .setContentText(message)
         .setStyle(Notification.BigTextStyle().bigText(message))

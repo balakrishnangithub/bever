@@ -431,6 +431,15 @@ export interface EvernoteImportReport {
   warnings: string[];
 }
 
+/** How far an export has come. */
+export interface ExportProgress {
+  notesDone: number;
+  notesTotal: number;
+  bytesWritten: number;
+  /** About how large the file will be. */
+  bytesTotal: number;
+}
+
 export type ExportScope =
   { kind: 'notes'; noteIds: string[] } | { kind: 'notebook'; notebookId: string } | { kind: 'all' };
 

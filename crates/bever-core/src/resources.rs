@@ -23,6 +23,18 @@ const OCR_DONE: i64 = 2;
 const OCR_FAILED: i64 = 3;
 
 impl Library {
+    /// How large the attachments of some notes are together.
+    pub(crate) fn attachment_bytes(&self, note_ids: &[String]) -> Result<u64> {
+        let connection = self.connection.lock();
+        let mut statement = connection
+            .prepare("SELECT COALESCE(SUM(size), 0) FROM resources WHERE note_id = ?1")?;
+        let mut bytes = 0;
+        for id in note_ids {
+            bytes += statement.query_row([id], |row| row.get::<_, u64>(0))?;
+        }
+        Ok(bytes)
+    }
+
     /// How many attachments a note has.
     pub(crate) fn attachments_of_note(&self, note_id: &str) -> Result<u64> {
         Ok(self.connection.lock().query_row(

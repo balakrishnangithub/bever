@@ -18,12 +18,12 @@ import {
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 
 import { ContextMenu, type MenuItem } from '../components/ContextMenu';
-import { api, isAndroid, isNative, resourceUrl } from '../lib/api';
+import { api, isAndroid, isNative, resourceUrl, shownUrl } from '../lib/api';
 import { dialogs } from '../lib/dialogs';
 import { canOpen, openEncrypted, WrongPassphrase } from '../lib/enCrypt';
 import { formatBytes } from '../lib/syncProgress';
 import { message, useLibraryStore } from '../store/useLibraryStore';
-import { isPicture, PREVIEW_LABELS, previewKind } from './attachmentKind';
+import { isPicture, madeToBeShown, PREVIEW_LABELS, previewKind } from './attachmentKind';
 import { sanitizeClip } from './clipSanitizer';
 import { ImageAttachment } from './ImageAttachment';
 import { chosenThumbnail } from '../types';
@@ -160,7 +160,7 @@ export function AttachmentView({ node, editor, selected, getPos, decorations }: 
   if (picture) {
     content = (
       <ImageAttachment
-        url={url}
+        url={shownUrl(resource?.sha256 || hash)}
         name={name}
         alt={String(node.attrs.alt ?? '')}
         attributes={node.attrs}
@@ -185,6 +185,7 @@ export function AttachmentView({ node, editor, selected, getPos, decorations }: 
         found={pictureFound(decorations)}
         onAnnotate={annotate}
         onMenu={showMenu}
+        prepared={isNative && madeToBeShown(mime, name, resource?.size)}
         onMissing={() => setFailed(true)}
       />
     );

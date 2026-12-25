@@ -1,7 +1,8 @@
 use std::{
     fs::{self, File},
-    io::{BufWriter, Read, Write},
+    io::{BufReader, BufWriter, Read, Write},
     path::{Path, PathBuf},
+    sync::{Mutex, PoisonError},
 };
 
 use md5::Context as Md5;
@@ -21,6 +22,10 @@ const SHOWN_SIDE: u32 = 4096;
 /// Room given to the pictures made of such photographs. They are made again
 /// when they are wanted, so the ones made first make way for new ones.
 const SHOWN_ROOM: u64 = 300 * 1024 * 1024;
+
+/// Held while such a picture is made: each takes hundreds of megabytes of
+/// memory for a moment, and a note may have many.
+static MAKING: Mutex<()> = Mutex::new(());
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StoredBlob {
@@ -131,12 +136,22 @@ impl Library {
     }
 
     /// Removes staging files left behind by a process that was killed while
-    /// storing a blob. Call once at startup, before anything is imported.
+    /// storing a blob, and the pictures an earlier version made to show
+    /// photographs by. Call once at startup, before anything is imported.
     pub fn remove_stale_staging(&self) -> Result<()> {
         for entry in fs::read_dir(&self.blob_dir)? {
             let entry = entry?;
             let is_staging = entry.file_name().to_string_lossy().starts_with('.');
             if is_staging && entry.file_type()?.is_file() {
+                let _ = fs::remove_file(entry.path());
+            }
+        }
+        for entry in fs::read_dir(self.blob_dir.join("thumbnails"))
+            .into_iter()
+            .flatten()
+            .flatten()
+        {
+            if entry.file_name().to_string_lossy().ends_with(SHOWN_BEFORE) {
                 let _ = fs::remove_file(entry.path());
             }
         }
@@ -184,7 +199,13 @@ impl Library {
                 "the picture is too large for a thumbnail".into(),
             ));
         }
-        let small = crate::picture::thumbnail(&fs::read(source)?, THUMBNAIL_SIDE)?;
+        // Of a photograph that is shown by a smaller one, that one is taken:
+        // the whole is then decoded once for both.
+        let small = if self.is_shown_smaller(sha256) {
+            crate::picture::thumbnail(&self.shown_picture(sha256)?, THUMBNAIL_SIDE)?
+        } else {
+            crate::picture::thumbnail(&fs::read(source)?, THUMBNAIL_SIDE)?
+        };
         keep_made(&path, &small);
         Ok(small)
     }
@@ -193,15 +214,31 @@ impl Library {
         Ok(self.thumbnail_path(sha256)?.with_extension(SHOWN_ENDING))
     }
 
-    /// The JPEG that the HEIF photograph with these bytes is shown as. The
-    /// photograph itself stays as it is: it is what is synchronized,
-    /// exported, opened, shared and saved.
+    /// Whether the picture with these bytes is a photograph too large to be
+    /// drawn from its own file. Only the beginning of the file is read.
+    pub fn is_shown_smaller(&self, sha256: &str) -> bool {
+        let size = self.open_blob(sha256).ok().and_then(|file| {
+            image::ImageReader::with_format(BufReader::new(file), image::ImageFormat::Jpeg)
+                .into_dimensions()
+                .ok()
+        });
+        crate::picture::is_larger(size, SHOWN_SIDE)
+    }
+
+    /// The JPEG that the photograph with these bytes is shown as, when it is
+    /// not shown from its own file. The photograph itself stays as it is: it
+    /// is what is synchronized, exported, opened, shared and saved.
     pub fn shown_picture(&self, sha256: &str) -> Result<Vec<u8>> {
         let path = self.shown_path(sha256)?;
         if let Ok(known) = fs::read(&path) {
             return Ok(known);
         }
-        let shown = crate::picture::shown_heif(&self.read_blob(sha256)?, SHOWN_SIDE)?;
+        let _one = MAKING.lock().unwrap_or_else(PoisonError::into_inner);
+        // Asked for twice, it was made meanwhile.
+        if let Ok(known) = fs::read(&path) {
+            return Ok(known);
+        }
+        let shown = crate::picture::shown(&self.read_blob(sha256)?, SHOWN_SIDE)?;
         keep_made(&path, &shown);
         if let Some(parent) = path.parent() {
             make_room(parent, SHOWN_ROOM);
@@ -221,8 +258,10 @@ impl Library {
 }
 
 /// What the name of a picture made of a photograph ends in, beside the
-/// small ones.
-const SHOWN_ENDING: &str = "shown.jpg";
+/// small ones. Up to 1.12.1 it was `shown.jpg`; one of a photograph of more
+/// than 100 million pixels was no larger than a stamp.
+const SHOWN_ENDING: &str = "shown2.jpg";
+const SHOWN_BEFORE: &str = ".shown.jpg";
 
 /// Keeps a picture that was made for the next time it is wanted. It is
 /// shown either way, so not being able to is no failure.
@@ -269,6 +308,44 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_photograph_too_large_to_draw_is_shown_by_a_smaller_one() {
+        let directory = tempdir().unwrap();
+        let library = Library::open_at(
+            directory.path().join("db.sqlite"),
+            directory.path().join("blobs"),
+        )
+        .unwrap();
+        let jpeg = |width, height| {
+            let mut bytes = Vec::new();
+            image::GrayImage::from_pixel(width, height, image::Luma([90]))
+                .write_to(
+                    &mut std::io::Cursor::new(&mut bytes),
+                    image::ImageFormat::Jpeg,
+                )
+                .unwrap();
+            library.store_blob(&bytes).unwrap().sha256
+        };
+        let large = jpeg(4800, 4100);
+        assert!(library.is_shown_smaller(&large));
+        let size = |bytes: &[u8]| crate::picture::dimensions(bytes).unwrap();
+        assert_eq!(size(&library.shown_picture(&large).unwrap()), (4096, 3499));
+        assert_eq!(size(&library.thumbnail(&large).unwrap()), (240, 205));
+        // A page of a long capture stays readable only at its own size.
+        assert!(!library.is_shown_smaller(&jpeg(600, 9000)));
+        let heic = library
+            .store_blob(include_bytes!("../tests/fixtures/grid.heic"))
+            .unwrap()
+            .sha256;
+        assert!(!library.is_shown_smaller(&heic));
+        // What an earlier version made is cleared away; what this one made stays.
+        let made = directory.path().join("blobs/thumbnails");
+        fs::write(made.join("before.shown.jpg"), b"small").unwrap();
+        library.remove_stale_staging().unwrap();
+        assert!(!made.join("before.shown.jpg").exists());
+        assert!(library.shown_path(&large).unwrap().exists());
+    }
+
+    #[test]
     fn a_photograph_is_shown_by_a_picture_made_of_it_and_stays_itself() {
         let directory = tempdir().unwrap();
         let library = Library::open_at(
@@ -305,9 +382,9 @@ mod tests {
         let folder = directory.path();
         let now = std::time::SystemTime::now();
         for (name, age) in [
-            ("a.shown.jpg", 30),
-            ("b.shown.jpg", 20),
-            ("c.shown.jpg", 10),
+            ("a.shown2.jpg", 30),
+            ("b.shown2.jpg", 20),
+            ("c.shown2.jpg", 10),
             ("a.jpg", 40),
         ] {
             fs::write(folder.join(name), [0; 100]).unwrap();
@@ -330,9 +407,9 @@ mod tests {
         assert_eq!(left().len(), 4);
         // The one made first goes; the small pictures of the list stay.
         make_room(folder, 250);
-        assert_eq!(left(), ["a.jpg", "b.shown.jpg", "c.shown.jpg"]);
+        assert_eq!(left(), ["a.jpg", "b.shown2.jpg", "c.shown2.jpg"]);
         make_room(folder, 10);
-        assert_eq!(left(), ["a.jpg", "c.shown.jpg"]);
+        assert_eq!(left(), ["a.jpg", "c.shown2.jpg"]);
     }
 
     #[test]

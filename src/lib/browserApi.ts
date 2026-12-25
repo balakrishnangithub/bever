@@ -2216,6 +2216,7 @@ export const browserApi: BeverApi = {
     return structuredClone(resource);
   }),
   exportNotes: demo((): number | null => nativeOnly('ENEX export')()),
+  cancelExport: demo(() => undefined),
   saveAttachment: demo((): boolean => nativeOnly('Saving attachments')()),
   openAttachment: demo(nativeOnly('Opening attachments')),
   shareAttachment: demo(nativeOnly('Sharing attachments')),

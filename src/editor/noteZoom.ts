@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 
+import { wheelZoom } from '../lib/wheelZoom';
+
 /** How much larger than its own size a note can be made. */
 export const MAX_ZOOM = 5;
 
@@ -112,7 +114,7 @@ export function useNoteZoom() {
       if (!event.ctrlKey) return;
       event.preventDefault();
       const at = { x: event.clientX, y: event.clientY };
-      show(current * Math.exp(-event.deltaY * 0.0025), holding(at), at);
+      show(current * wheelZoom(event), holding(at), at);
     };
     // A tablet that is turned, or a panel that opens beside the note, gives
     // it another width.

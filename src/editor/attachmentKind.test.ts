@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { endingOf, isPicture, parseTable, previewKind, textOfBytes } from './attachmentKind';
+import { endingOf, isPicture, parseTable, previewKind, textOfBytes, madeToBeShown } from './attachmentKind';
 
 describe('what an attachment is', () => {
   it('reads the ending of a name', () => {
@@ -105,5 +105,14 @@ describe('the text of a file', () => {
     expect(textOfBytes(bytes(0x47, 0x72, 0xfc, 0xdf, 0x65, 0x20, 0x61, 0x62, 0x63))).toBe('Grüße abc');
     expect(textOfBytes(bytes(0xff, 0xfe, 0x68, 0x00, 0x69, 0x00))).toBe('hi');
     expect(textOfBytes(bytes(0xfe, 0xff, 0x00, 0x68, 0x00, 0x69))).toBe('hi');
+  });
+});
+
+describe('madeToBeShown', () => {
+  it('says of which photographs a picture is made first', () => {
+    expect(madeToBeShown('image/heic', '')).toBe(true);
+    expect(madeToBeShown('application/octet-stream', 'IMG_1.HEIC')).toBe(true);
+    expect(madeToBeShown('image/jpeg', 'large.jpg', 40_000_000)).toBe(true);
+    expect(madeToBeShown('image/jpeg', 'photo.jpg', 3_000_000)).toBe(false);
   });
 });

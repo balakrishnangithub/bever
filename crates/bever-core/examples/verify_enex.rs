@@ -221,7 +221,13 @@ fn main() -> bever_core::Result<()> {
     // 3. Exported and read back.
     let exported_path = work.join("roundtrip.enex");
     let ids = notes.iter().map(|note| note.id.clone()).collect::<Vec<_>>();
-    export_enex_writer(&library, &ids, File::create(&exported_path)?, |_, _| {})?;
+    export_enex_writer(
+        &library,
+        &ids,
+        File::create(&exported_path)?,
+        &std::sync::atomic::AtomicBool::new(false),
+        |_| {},
+    )?;
     let exported = read_export(&exported_path)?;
     if exported.len() != notes.len() {
         failures.push(format!(

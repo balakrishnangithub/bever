@@ -9,7 +9,6 @@ import {
   emptyOverview,
   PAGE_SIZE,
   type AppInfo,
-  type ExportScope,
   type Note,
   type NoteFilter,
   type NoteOrganizationAction,
@@ -137,7 +136,6 @@ interface LibraryState {
     notebookId: string | null,
     tags: string[],
   ) => Promise<number>;
-  exportNotes: (scope: ExportScope, suggestedName: string) => Promise<void>;
   setSetting: (key: SettingKey, enabled: boolean) => Promise<void>;
   setOcr: (status: OcrStatus) => void;
   showNotice: (notice: string) => void;
@@ -203,7 +201,8 @@ function rememberedSort(): NoteSort {
 
 const firstFilter = (): NoteFilter => ({ ...emptyFilter, sort: rememberedSort() });
 
-const plural = (count: number, noun: string) => `${count} ${noun}${count === 1 ? '' : 's'}`;
+export const plural = (count: number, noun: string) =>
+  `${count.toLocaleString()} ${noun}${count === 1 ? '' : 's'}`;
 
 export const useLibraryStore = create<LibraryState>((set, get) => {
   /** Runs an operation that returns the new overview and reports failure. */
@@ -712,18 +711,6 @@ export const useLibraryStore = create<LibraryState>((set, get) => {
       } catch (error) {
         set({ busy: false, error: message(error) });
         throw error;
-      }
-    },
-
-    exportNotes: async (scope, suggestedName) => {
-      set({ busy: true, error: null });
-      try {
-        await editorSession.settle();
-        const written = await api.exportNotes(scope, suggestedName);
-        set({ busy: false });
-        if (written !== null) set({ notice: `${plural(written, 'note')} exported.` });
-      } catch (error) {
-        set({ busy: false, error: message(error) });
       }
     },
 

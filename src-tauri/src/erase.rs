@@ -40,6 +40,12 @@ pub(crate) async fn erase_local_data(app: AppHandle) -> Result<(), String> {
                     .into(),
             ));
         }
+        if state.exports.is_running() {
+            return Err(BeverError::Invalid(
+                "An export is running. Cancel it or wait until it has finished, then try again."
+                    .into(),
+            ));
+        }
         let storages = state.library.sync_destinations()?;
         state.library.erase()?;
         files::purge_opened_attachments(app);

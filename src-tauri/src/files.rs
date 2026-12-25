@@ -18,7 +18,7 @@ use std::{
 };
 
 use bever_core::{
-    enex::{default_notebook_name, export_enex_writer, import_enex_reader},
+    enex::{default_notebook_name, export_enex_writer, import_enex_reader, ExportProgress},
     error::{BeverError, Result as BeverResult},
     models::{ImportProgress, ImportReport, Resource},
 };
@@ -53,18 +53,43 @@ impl ImportState {
     /// Marks an import as running until what is returned is dropped; refused
     /// while another runs.
     #[cfg_attr(any(target_os = "android", target_os = "ios"), allow(dead_code))]
-    pub(crate) fn begin(&self) -> BeverResult<RunningImport<'_>> {
+    pub(crate) fn begin(&self) -> BeverResult<Running<'_>> {
         if self.running.swap(true, Ordering::SeqCst) {
             return Err(BeverError::Invalid("an import is already running".into()));
         }
         self.cancel.store(false, Ordering::SeqCst);
-        Ok(RunningImport(&self.running))
+        Ok(Running(&self.running))
     }
 
     /// Set by `cancel_import`; an import looks at it between notes.
     #[cfg_attr(any(target_os = "android", target_os = "ios"), allow(dead_code))]
     pub(crate) fn cancel_flag(&self) -> &AtomicBool {
         &self.cancel
+    }
+}
+
+/// The state of the running export.
+#[derive(Default)]
+pub(crate) struct ExportState {
+    running: AtomicBool,
+    cancel: AtomicBool,
+}
+
+impl ExportState {
+    #[cfg_attr(any(target_os = "android", target_os = "ios"), allow(dead_code))]
+    pub(crate) fn is_running(&self) -> bool {
+        self.running.load(Ordering::SeqCst)
+    }
+
+    /// Ends the export that is running and waits, a moment at most, until it
+    /// has taken away what it had written.
+    #[cfg_attr(any(target_os = "android", target_os = "ios"), allow(dead_code))]
+    pub(crate) fn stop(&self) {
+        self.cancel.store(true, Ordering::SeqCst);
+        let asked = Instant::now();
+        while self.is_running() && asked.elapsed() < Duration::from_secs(2) {
+            std::thread::sleep(Duration::from_millis(10));
+        }
     }
 }
 
@@ -105,6 +130,14 @@ struct ImportEvent<'a> {
     file_name: &'a str,
     #[serde(flatten)]
     progress: ImportProgress,
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ExportEvent<'a> {
+    export_id: &'a str,
+    #[serde(flatten)]
+    progress: ExportProgress,
 }
 
 #[derive(Serialize)]
@@ -234,9 +267,9 @@ pub(crate) async fn pick_enex_files(app: AppHandle) -> Result<Vec<PickedFile>, S
 }
 
 /// Clears the running flag even if an import panics.
-pub(crate) struct RunningImport<'a>(&'a AtomicBool);
+pub(crate) struct Running<'a>(&'a AtomicBool);
 
-impl Drop for RunningImport<'_> {
+impl Drop for Running<'_> {
     fn drop(&mut self) {
         self.0.store(false, Ordering::SeqCst);
     }
@@ -254,7 +287,7 @@ pub(crate) async fn import_enex(
         if state.imports.running.swap(true, Ordering::SeqCst) {
             return Err(BeverError::Invalid("an import is already running".into()));
         }
-        let _running = RunningImport(&state.imports.running);
+        let _running = Running(&state.imports.running);
         state.imports.cancel.store(false, Ordering::SeqCst);
         let sources = {
             let mut picked = state.imports.picked.lock().expect("import state poisoned");
@@ -452,15 +485,88 @@ fn base64_decode(text: &str) -> Option<Vec<u8>> {
     Some(output)
 }
 
-/// Exports notes to an ENEX file the user chooses. Returns the number of
-/// notes written, or `None` when the dialog was cancelled.
+/// Where an export is written: beside the file it is to be, under a name
+/// that says it is not whole, until it is. An export that is cancelled or
+/// fails so leaves nothing, and what was at the chosen place before stays.
+/// Android's picker makes the file itself and gives no place beside it:
+/// there it is written at once, and taken away again.
+enum Unfinished<'a> {
+    Beside {
+        partial: PathBuf,
+        whole: &'a Path,
+    },
+    #[cfg_attr(not(target_os = "android"), allow(dead_code))]
+    InPlace(&'a FilePath),
+}
+
+impl<'a> Unfinished<'a> {
+    fn open(app: &AppHandle, destination: &'a FilePath) -> BeverResult<(Self, std::fs::File)> {
+        let FilePath::Path(whole) = destination else {
+            return Ok((
+                Self::InPlace(destination),
+                open_for_writing(app, destination)?,
+            ));
+        };
+        let mut name = whole.file_name().unwrap_or_default().to_owned();
+        name.push(".partial");
+        let partial = whole.with_file_name(name);
+        let file = std::fs::File::create(&partial)?;
+        Ok((Self::Beside { partial, whole }, file))
+    }
+
+    fn keep(&self) -> BeverResult<()> {
+        match self {
+            Self::Beside { partial, whole } => Ok(std::fs::rename(partial, whole)?),
+            Self::InPlace(_) => Ok(()),
+        }
+    }
+
+    fn discard(&self, _state: &AppState) {
+        match self {
+            Self::Beside { partial, .. } => {
+                let _ = std::fs::remove_file(partial);
+            }
+            #[cfg(target_os = "android")]
+            Self::InPlace(place) => _state.platform.delete_file(&place.to_string()),
+            #[cfg(not(target_os = "android"))]
+            Self::InPlace(_) => {}
+        }
+    }
+}
+
+/// Asks where an export is to be saved. `BEVER_EXPORT_FILE` answers in the
+/// user's place, which is how the tests export without a dialog.
+fn export_destination(app: &AppHandle, suggested_name: &str) -> Option<FilePath> {
+    if let Some(path) = std::env::var_os("BEVER_EXPORT_FILE").filter(|path| !path.is_empty()) {
+        return Some(FilePath::Path(path.into()));
+    }
+    file_dialog(app, "Export notes")
+        .set_file_name(format!(
+            "{}.enex",
+            safe_file_name(suggested_name, "Bever export")
+        ))
+        .add_filter("Evernote export", &["enex"])
+        .blocking_save_file()
+}
+
+/// Exports notes to an ENEX file the user chooses. How far it has come is
+/// told by `bever:export-progress`, from the moment the file is chosen.
+/// Returns the number of notes written, or `None` when the dialog or the
+/// export was cancelled.
 #[tauri::command]
 pub(crate) async fn export_notes(
     app: AppHandle,
+    export_id: String,
     scope: ExportScope,
     suggested_name: String,
 ) -> Result<Option<u64>, String> {
     blocking(&app, move |app, state| {
+        let exports = &state.exports;
+        if exports.running.swap(true, Ordering::SeqCst) {
+            return Err(BeverError::Invalid("an export is already running".into()));
+        }
+        let _running = Running(&exports.running);
+        exports.cancel.store(false, Ordering::SeqCst);
         let ids = match scope {
             ExportScope::Notes { note_ids } => note_ids,
             ExportScope::Notebook { notebook_id } => state.library.note_ids(Some(&notebook_id))?,
@@ -469,18 +575,53 @@ pub(crate) async fn export_notes(
         if ids.is_empty() {
             return Err(BeverError::Invalid("there are no notes to export".into()));
         }
-        let name = format!("{}.enex", safe_file_name(&suggested_name, "Bever export"));
-        let Some(destination) = file_dialog(app, "Export notes")
-            .set_file_name(name)
-            .add_filter("Evernote export", &["enex"])
-            .blocking_save_file()
-        else {
+        let Some(destination) = export_destination(app, &suggested_name) else {
             return Ok(None);
         };
-        let file = open_for_writing(app, &destination)?;
-        export_enex_writer(&state.library, &ids, file, |_, _| {}).map(Some)
+        let _awake = crate::awake::Awake::hold();
+        let tell = |progress| {
+            let _ = app.emit(
+                "bever:export-progress",
+                ExportEvent {
+                    export_id: &export_id,
+                    progress,
+                },
+            );
+        };
+        tell(ExportProgress {
+            notes_total: ids.len() as u64,
+            ..ExportProgress::default()
+        });
+        let (unfinished, file) = Unfinished::open(app, &destination)?;
+        let mut told = Instant::now();
+        let outcome = export_enex_writer(&state.library, &ids, file, &exports.cancel, |progress| {
+            if told.elapsed() >= Duration::from_millis(100) {
+                told = Instant::now();
+                tell(progress);
+            }
+        })
+        .and_then(|written| unfinished.keep().map(|()| written));
+        match outcome {
+            Ok(written) => Ok(Some(written)),
+            Err(error) => {
+                unfinished.discard(state);
+                match error {
+                    BeverError::Cancelled => Ok(None),
+                    error => Err(error),
+                }
+            }
+        }
     })
     .await
+}
+
+/// Ends the running export. What it had written is taken away.
+#[tauri::command]
+pub(crate) fn cancel_export(app: AppHandle) {
+    AppState::of(&app)
+        .exports
+        .cancel
+        .store(true, Ordering::SeqCst);
 }
 
 /// Saves an attachment where the user chooses. Returns false when the dialog

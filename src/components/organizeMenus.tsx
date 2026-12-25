@@ -13,6 +13,7 @@ import {
 import { isNative } from '../lib/api';
 import { dialogs } from '../lib/dialogs';
 import { tagChildren, tagPath, tagWithDescendants } from '../lib/tagTree';
+import { useExportStore } from '../store/useExportStore';
 import { useLibraryStore } from '../store/useLibraryStore';
 import type { Notebook, ShortcutTarget, Stack, Tag } from '../types';
 import type { MenuItem } from './ContextMenu';
@@ -40,8 +41,9 @@ export function useOrganizeMenus() {
     setTagParent,
     deleteTag,
     toggleShortcut,
-    exportNotes,
   } = useLibraryStore.getState();
+  const exporting = useExportStore((state) => state.running);
+  const exportNotes = useExportStore((state) => state.start);
   const { counts, shortcuts } = overview;
 
   const isShortcut = (type: ShortcutTarget, id: string) =>
@@ -93,7 +95,7 @@ export function useOrganizeMenus() {
             {
               label: 'Export as ENEX…',
               icon: <Download />,
-              disabled: count === 0,
+              disabled: count === 0 || exporting,
               onSelect: () => void exportNotes({ kind: 'notebook', notebookId: notebook.id }, notebook.name),
             },
           ]

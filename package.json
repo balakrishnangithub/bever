@@ -1,6 +1,6 @@
 {
   "name": "bever",
-  "version": "1.12.1",
+  "version": "1.13.0",
   "private": true,
   "type": "module",
   "description": "A local-first, open-source note-taking application",
@@ -15,6 +15,7 @@
     "test:ui": "npm run build && node tests/visual-check.mjs",
     "test:native": "node tests/native-smoke.mjs",
     "test:sync": "node tests/native-sync.mjs",
+    "test:load": "node tests/native-load.mjs",
     "lint": "npm run lint:web && npm run lint:core",
     "lint:web": "eslint .",
     "lint:core": "cargo clippy --workspace --all-targets -- -D warnings",

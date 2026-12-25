@@ -32,7 +32,7 @@ use bever_core::{
     sync::{sync_with_remote, Cancel, SyncOptions, SyncRun},
     Library,
 };
-use files::ImportState;
+use files::{ExportState, ImportState};
 use ocr_worker::OcrWorker;
 use startup::Startup;
 use sync_controller::{RunEnd, SyncController, SyncStatus};
@@ -44,6 +44,7 @@ pub(crate) struct AppState {
     pub(crate) sync: Arc<SyncController>,
     pub(crate) platform: Arc<SyncPlatform>,
     pub(crate) imports: ImportState,
+    pub(crate) exports: ExportState,
     pub(crate) ocr: Arc<OcrWorker>,
     /// Set to abandon a pCloud browser connection that is still waiting.
     /// Android signs in through a deep link and has nothing waiting.
@@ -246,6 +247,8 @@ fn restore_main_window(app: &AppHandle) {
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 fn quit_now(app: &AppHandle) {
     let state = AppState::of(app);
+    // Half an export is not left behind.
+    state.exports.stop();
     if !state.sync.is_running() {
         app.exit(0);
         return;
@@ -346,6 +349,7 @@ async fn sync_now(app: AppHandle) -> Result<SyncStatus, String> {
 #[tauri::command]
 fn finish_close(app: AppHandle, window: tauri::Window) {
     let state = AppState::of(&app);
+    state.exports.stop();
     if should_defer_close(window.label(), state.sync.is_running()) {
         state.exit_after_sync.store(true, Ordering::Release);
         let _ = window.hide();
@@ -443,6 +447,7 @@ pub fn run() {
                 sync: Arc::new(SyncController::default()),
                 platform,
                 imports: ImportState::default(),
+                exports: ExportState::default(),
                 ocr: Arc::new(OcrWorker::default()),
                 oauth_cancelled: Arc::new(AtomicBool::new(false)),
                 exit_after_sync: AtomicBool::new(false),
@@ -536,6 +541,7 @@ pub fn run() {
             files::attach_files,
             files::attach_bytes,
             files::export_notes,
+            files::cancel_export,
             files::save_attachment,
             files::open_attachment,
             files::share_attachment,

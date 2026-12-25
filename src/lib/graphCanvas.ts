@@ -9,6 +9,7 @@ import {
   type GraphShape,
   type GraphView,
 } from './linkGraph';
+import { wheelZoom } from './wheelZoom';
 
 /**
  * The graph of links, drawn and moved about.
@@ -375,9 +376,10 @@ export function graphCanvas(canvas: HTMLCanvasElement, on: GraphCanvasEvents): G
 
   const onWheel = (event: WheelEvent) => {
     event.preventDefault();
-    // A wheel that counts in lines moves more with each of them.
+    // A wheel that counts in lines moves more with each of them. Two
+    // fingers on a touchpad come with Ctrl, in steps of their own.
     const by = event.deltaMode === 1 ? 0.05 : 0.0016;
-    view = zoomed(view, Math.exp(-event.deltaY * by), pointOf(event));
+    view = zoomed(view, event.ctrlKey ? wheelZoom(event) : Math.exp(-event.deltaY * by), pointOf(event));
     byHand = true;
     schedule();
   };

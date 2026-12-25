@@ -568,8 +568,8 @@ try {
   // A small picture of an attachment, for the list of notes, and none of
   // anything that is not an attachment.
   const small = await page.evaluate(async (url) => {
-    const made = await fetch(url.replace(/([^/]+)$/, 'thumb/$1'));
-    const unknown = await fetch(url.replace(/[^/]+$/, 'thumb/not-an-attachment'));
+    const made = await fetch(url.replace(/(shown\/)?([^/]+)$/, 'thumb/$2'));
+    const unknown = await fetch(url.replace(/(shown\/)?[^/]+$/, 'thumb/not-an-attachment'));
     return {
       status: made.status,
       type: made.headers.get('content-type'),
@@ -1105,6 +1105,19 @@ try {
     await shownPhoto.getAttribute('src'),
   );
   expect(seen).toEqual({ type: 'image/jpeg', corners: ['100', '010', '001', '111'] });
+  // Two fingers on a touchpad: they reach the page only when the window lets
+  // them (`zoomHotkeysEnabled`), and must make the note larger and nothing else.
+  const pinch = (x, y, scaleFactor) =>
+    pointer.send('Input.synthesizePinchGesture', { x, y, scaleFactor, gestureSourceType: 'mouse' });
+  const prose = await page.locator('.note-prose').boundingBox();
+  await pinch(prose.x + 120, prose.y + 40, 2);
+  await expect(page.locator('.zoom-chip')).toContainText('200%');
+  await page.locator('.zoom-chip').click();
+  await expect(page.locator('.zoom-chip')).toHaveCount(0);
+  await pinch(100, 400, 2);
+  expect(await page.evaluate(() => window.visualViewport.scale)).toBe(1);
+  await expect(page.locator('.zoom-chip')).toHaveCount(0);
+  check('two fingers on a touchpad make a note larger, and not the window');
   const kept = createHash('sha256').update(photo).digest('hex');
   const photoFile = readdirSync(join(dataDirectory, 'blobs'), { recursive: true, withFileTypes: true }).find(
     (entry) => entry.isFile() && entry.name === kept,

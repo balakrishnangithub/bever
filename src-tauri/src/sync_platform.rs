@@ -98,6 +98,13 @@ impl SyncPlatform {
             .filter(|info| !info.name.is_empty())
     }
 
+    /// Takes away a file the user's picker made, which was not finished.
+    pub(crate) fn delete_file(&self, uri: &str) {
+        let _ = self
+            .handle
+            .run_mobile_plugin::<()>("deleteFile", serde_json::json!({ "uri": uri }));
+    }
+
     /// Opens a file from the application's cache in another application.
     pub(crate) fn open_file(&self, path: &str, mime: &str) -> BeverResult<()> {
         self.handle

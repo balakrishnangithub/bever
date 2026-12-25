@@ -39,7 +39,7 @@ Bever is an independent project. It is not affiliated with, endorsed by, or spon
 - Rich text: headings, font family, size and color, bold, italic, underline, strikethrough, highlight, inline code, lists, checklists, alignment, indentation, quotes, code blocks, horizontal lines, subscript and superscript, links, and links between notes.
 - A note to link to is looked for in the whole library, by the same search and filters as the list of notes.
 - Tables inserted at a chosen size, with named row, column, and header tools and columns that can be dragged wider.
-- Attachments inserted at the cursor from a file picker, the clipboard, or drag and drop. Images, audio, and video are shown in the note; any attachment can be opened in another application or saved to a file, and on Android shared through the system's own sheet. A picture that was stored as a file of no particular kind is shown as the picture it is. A photo in HEIF (`.heic`), as telephones write them, is shown as well: the file stays as it is, and a JPEG is made of it on the device only to be looked at.
+- Attachments inserted at the cursor from a file picker, the clipboard, or drag and drop. Images, audio, and video are shown in the note; any attachment can be opened in another application or saved to a file, and on Android shared through the system's own sheet. A picture that was stored as a file of no particular kind is shown as the picture it is. A photo in HEIF (`.heic`), as telephones write them, is shown as well: the file stays as it is, and a JPEG is made of it on the device only to be looked at. A photo larger than 4,096 pixels each way is drawn by such a JPEG too, so that a note with it can be made larger without a halt; what is opened, saved, exported and synchronized is the photo itself.
 - Attachments that can be read are read where they are, in a preview over the window: PDFs, EPUB books chapter by chapter, texts written in Markdown, plain texts and source code, tables of text (CSV), and the list of what a ZIP archive holds. They are read on the device; scripts in them do not run, and nothing they name on the web is fetched.
 - Pictures at the size and alignment Evernote recorded; a selected picture can be dragged to any width, aligned left, centre, or right, or made to fill the width.
 - Sketches are begun from a note's toolbar, and those drawn in Evernote open stroke by stroke: draw with a pen or highlighter, erase, snap hand-drawn shapes, change the paper, and save in the form Evernote reads. A pen that reports its pressure draws thin and thick lines. Selected strokes can be moved, resized by a corner, and given another colour or pen size.
@@ -58,7 +58,7 @@ Bever is an independent project. It is not affiliated with, endorsed by, or spon
 **Evernote compatibility**
 
 - ENEX import of several files at once, each into a notebook you choose, with progress, cancellation, and a summary of anything skipped.
-- ENEX export of notes, selections, and notebooks.
+- ENEX export of notes, selections, and notebooks, which shows how far it is and can be cancelled. The library can be used meanwhile.
 - Original ENML, metadata, attachments, alternate resource data, and recognition text are kept. A note that has not been edited is exported with the ENML it was imported with.
 - Checklists, highlights, code blocks, encrypted text, and links between notes are understood.
 - Text that Evernote encrypted is shown when its passphrase is given, in its place in the note, until it is hidden again or the note is left. Neither the passphrase nor the text is kept, and the note stays encrypted and unchanged. It is the encryption Evernote has used since 2014 (AES); the older one is kept as it is and not opened.
@@ -118,13 +118,14 @@ npm run test:core        # Rust tests, including synchronization round trips
 npm run test:ui          # builds the interface and drives it in a browser
 npm run test:native      # drives the built Windows application (see below)
 npm run test:sync        # synchronizes it with stand-ins for pCloud, Google Drive and a WebDAV server on this computer
+npm run test:load        # every action on a selection of 5,000 notes, in the built application
 npm run lint             # TypeScript and Rust lint
 npm run format:check     # formatting checks
 npm run build            # production interface
 npm run tauri -- build   # native desktop release and installers
 ```
 
-`npm run test:native` and `npm run test:sync` start `target/release/bever.exe` with a temporary library, so they never touch the library of an installed Bever, its sign-ins, or any storage of yours. Build the executable first with `npm run tauri -- build --no-bundle`; the second also needs `cargo build --release -p bever-core --example import_enex`.
+`npm run test:native`, `npm run test:sync` and `npm run test:load` start `target/release/bever.exe` with a temporary library, so they never touch the library of an installed Bever, its sign-ins, or any storage of yours. Build the executable first with `npm run tauri -- build --no-bundle`; the second and the third also need `cargo build --release -p bever-core --example import_enex`. The third writes some 4 GB to the temporary folder and removes them.
 
 ### Android
 
@@ -294,7 +295,7 @@ Automated tests cover the following. None of them needs a network connection or 
 
 - **Rust core:** ENEX reading and writing (entities, CDATA, nested elements, damaged attachments, streamed attachment hashes), ENML conversion in both directions, links between notes, duplicate detection, search ranking, operators and dates, library management with deletion records, attachment storage and cleanup, background text recognition, and synchronization round trips between two libraries through an in-memory remote: push, pull, conflict copies, deletions, name merges, interrupted runs, a device joining while another is still uploading, and retries.
 - **Native shell:** attachment file names, byte ranges for media, link schemes, OAuth callbacks, and the worker's state.
-- **Interface:** saving drafts, stale responses, editor parsing and serialization, web clippings and what is removed from them, search snippets, import progress, the filter panel, the keyboard in a dialog, the picture of linked notes (what is named, the arranging), and the opening of encrypted text.
+- **Interface:** saving drafts, stale responses, editor parsing and serialization, web clippings and what is removed from them, search snippets, import and export progress, the filter panel, the keyboard in a dialog, the picture of linked notes (what is named, the arranging), and the opening of encrypted text.
 - **Browser check:** dialogs, menus, bulk actions, filters, the tags of a listing among six hundred and swipes on them from emulated fingers, a PDF of forty pages scrolled through and made larger by wheel, mouse and two fingers, going back out of everything that opens, the filter and the PDF preview in windows from a small phone to a large monitor, paging, tables, links, pictures and their annotations, sketches, web clippings and HTML content, the screens of notebooks and of tags, a list of 1,500 notes with its scroll bar, the expanded note, search marks and find in text and pictures, a note opened from a search left as it was stored, every kind of link to another note followed and gone back from, a link that says only an address shown by its note's title, the way back out of a notebook, a search and a note on a phone, a stack and a tag unfolded where a search found them, a selected mark on a picture made thicker and given another colour, the previews of a Markdown text, a script, a table, an EPUB book and an archive in a wide window and on a phone, note thumbnails, importing from the Evernote application, removing all data, and mobile navigation in light and dark themes; it also fails if anything is requested from the web, if a colour of text has a contrast of less than 4.5 to 1 on a surface it is written on, or if the box of a checklist cannot be pressed in 24 pixels.
 
 Bever was also reviewed against checklists that are not its own, for usability, accessibility, architecture and security; what held, what was fixed and what is open is in [Reviews](docs/reviews.md), with the scans that were run and how to run them again.
@@ -306,6 +307,7 @@ Before a release these are also checked on Windows:
 - Libraries are synchronized with two storages at once in tests of the core, and in the built Windows application with stand-ins for pCloud, Google Drive and a WebDAV server.
 - Temporary libraries are synchronized through a real pCloud account in a folder made for the test, including a run that is cut off halfway and joined by a second device, and two libraries kept side by side in folders of their own.
 - The built Windows application is driven through its own window, with an empty library and with an imported one.
+- In that application every action on a selection is done to 5,000 notes at once, with an export that is cancelled and one that is not, and the window has to go on drawing meanwhile.
 
 The Android build is compiled and packaged for each release. On a phone and on a tablet it is tried by hand and by scripts that drive it over USB, for the releases whose changes concern them; the changelog says for each release what was tried on a device and what was not. Those runs are not among the automated checks above.
 

@@ -106,6 +106,11 @@
 * {
   box-sizing: border-box;
 }
+/* Two fingers never make the window itself larger; what can be made larger
+   answers to them on its own (see `keepPageSize` for a touchpad's). */
+html {
+  touch-action: pan-x pan-y;
+}
 html,
 body,
 #root {
@@ -3703,6 +3708,36 @@ kbd {
   width: 14px;
   height: 14px;
 }
+.export-status {
+  width: min(360px, 100%);
+}
+.export-status > div {
+  display: grid;
+  flex: 1;
+  gap: 6px;
+  min-width: 0;
+}
+.export-status progress,
+.organization-working progress,
+.bulk-toolbar > progress {
+  width: 100%;
+  height: 4px;
+  accent-color: var(--accent);
+}
+.export-status .text-action {
+  flex: none;
+  color: var(--accent-strong);
+  opacity: 1;
+}
+.export-status .text-action:disabled {
+  opacity: 0.5;
+}
+.organization-working {
+  display: grid;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 12px;
+}
 .global-sync-indicator {
   right: auto;
   left: calc(18px + var(--safe-left));
@@ -5639,6 +5674,23 @@ span.stack-toggle {
 }
 .sync-runs li > span {
   overflow-wrap: anywhere;
+}
+
+.image-preparing {
+  display: block;
+  padding: 18px 14px;
+  border: 1px dashed var(--line);
+  border-radius: 7px;
+  color: var(--muted);
+  font-size: 13px;
+  /* Not for one that is there at once. */
+  animation: image-preparing 0.4s step-end;
+}
+
+@keyframes image-preparing {
+  from {
+    visibility: hidden;
+  }
 }
 
 /* A note made larger to look at. Its lines stay as they are: the page they

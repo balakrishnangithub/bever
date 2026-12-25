@@ -35,18 +35,27 @@ fn respond(app: &AppHandle, request: &Request<Vec<u8>>) -> Response<Vec<u8>> {
         .decode_utf8_lossy()
         .into_owned();
     let state = AppState::of(app);
-    let (reference, small) = match reference.strip_prefix("thumb/") {
-        Some(hash) => (hash.to_owned(), true),
-        None => (reference, false),
+    // `thumb/` asks for the small picture of the list of notes, `shown/` for
+    // what a note draws: the file itself, or a picture made of a photograph
+    // that is too large to be drawn from it.
+    let (wanted, reference) = match reference.split_once('/') {
+        Some((wanted @ ("thumb" | "shown"), hash)) => (wanted, hash),
+        _ => ("", reference.as_str()),
     };
-    let Ok(resource) = state.library.resource_location(&reference) else {
+    let Ok(resource) = state.library.resource_location(reference) else {
         return plain(StatusCode::NOT_FOUND, "attachment not found");
     };
-    if small {
+    if wanted == "thumb" {
         return match state.library.thumbnail(&resource.sha256) {
             Ok(picture) => jpeg(picture),
             Err(_) => plain(StatusCode::NOT_FOUND, "no thumbnail for this attachment"),
         };
+    }
+    if wanted == "shown" && state.library.is_shown_smaller(&resource.sha256) {
+        // Should none be made, the page is given the file.
+        if let Ok(picture) = state.library.shown_picture(&resource.sha256) {
+            return jpeg(picture);
+        }
     }
     let Ok(mut file) = state.library.open_blob(&resource.sha256) else {
         return plain(StatusCode::NOT_FOUND, "attachment file is missing");

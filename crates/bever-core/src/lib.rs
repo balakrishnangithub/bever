@@ -5,6 +5,7 @@ pub mod enml;
 pub mod error;
 pub mod evernote_local;
 pub mod gdrive;
+mod heif_tiles;
 pub mod links;
 pub mod marks;
 pub mod models;

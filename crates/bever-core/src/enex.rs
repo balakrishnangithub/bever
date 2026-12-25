@@ -19,6 +19,7 @@ use quick_xml::{
     Reader, Writer,
 };
 use regex::Regex;
+use serde::Serialize;
 use serde_json::{Map, Value};
 use sha2::{Digest as _, Sha256};
 
@@ -27,7 +28,7 @@ use crate::{
     db::Library,
     enml::{enml_to_html, escape_cdata, html_to_enml, without_note_link_targets},
     error::{BeverError, Result},
-    models::{ImportProgress, ImportReport, Note},
+    models::{ImportProgress, ImportReport, Note, Resource},
     repository::ImportNoteResult,
     utf8::Utf8Lossy,
 };
@@ -922,24 +923,98 @@ pub fn export_enex(library: &Library, notes: &[Note], destination: impl AsRef<Pa
     write_export_footer(&mut writer)
 }
 
-/// Exports notes by id, loading one at a time. `progress` receives the number
-/// of notes written and the total.
+/// How far an export has come.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExportProgress {
+    pub notes_done: u64,
+    pub notes_total: u64,
+    pub bytes_written: u64,
+    /// About how large the file will be: known by its attachments, which
+    /// are nearly all of it.
+    pub bytes_total: u64,
+}
+
+/// What is written between two looks at whether the export is to go on.
+const EXPORT_STEP: u64 = 1024 * 1024;
+
+/// Counts what is written through it, says how far the export has come, and
+/// ends it when it is cancelled: in the middle of an attachment as well,
+/// since one alone can take minutes.
+struct Watched<'a, W: Write, P: FnMut(ExportProgress)> {
+    writer: W,
+    cancel: &'a AtomicBool,
+    report: P,
+    progress: ExportProgress,
+    /// What was written when it was last said.
+    said: u64,
+}
+
+impl<W: Write, P: FnMut(ExportProgress)> Write for Watched<'_, W, P> {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        if self.cancel.load(Ordering::Relaxed) {
+            return Err(io::Error::other("the export was cancelled"));
+        }
+        let written = self.writer.write(bytes)?;
+        self.progress.bytes_written += written as u64;
+        if self.progress.bytes_written - self.said >= EXPORT_STEP {
+            self.said = self.progress.bytes_written;
+            (self.report)(self.progress);
+        }
+        Ok(written)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.writer.flush()
+    }
+}
+
+/// Exports notes by id, loading one at a time. Returns how many were
+/// written. Ended by `cancel`, it is [`BeverError::Cancelled`], and what was
+/// written until then is no whole export. A note that was deleted since it was chosen is left out.
 pub fn export_enex_writer(
     library: &Library,
     note_ids: &[String],
     writer: impl Write,
-    mut progress: impl FnMut(u64, u64),
+    cancel: &AtomicBool,
+    report: impl FnMut(ExportProgress),
 ) -> Result<u64> {
-    let mut writer = BufWriter::new(writer);
-    write_export_header(&mut writer)?;
-    let total = note_ids.len() as u64;
-    for (index, id) in note_ids.iter().enumerate() {
-        let note = library.get_note(id)?;
-        write_note(&mut writer, library, &note)?;
-        progress(index as u64 + 1, total);
+    let mut writer = BufWriter::new(Watched {
+        writer,
+        cancel,
+        report,
+        progress: ExportProgress {
+            notes_total: note_ids.len() as u64,
+            // Base64 takes four letters for three bytes, and a new line
+            // after each 256 of them.
+            bytes_total: library.attachment_bytes(note_ids)? * 257 / 192,
+            ..ExportProgress::default()
+        },
+        said: 0,
+    });
+    let mut written = 0;
+    let mut write_all = || -> Result<()> {
+        write_export_header(&mut writer)?;
+        for id in note_ids {
+            let note = match library.get_note(id) {
+                Err(BeverError::NotFound(_)) => continue,
+                note => note?,
+            };
+            write_note(&mut writer, library, &note)?;
+            written += 1;
+            let watched = writer.get_mut();
+            watched.progress.notes_done += 1;
+            if watched.cancel.load(Ordering::Relaxed) {
+                return Err(BeverError::Cancelled);
+            }
+            (watched.report)(watched.progress);
+        }
+        write_export_footer(&mut writer)
+    };
+    match write_all() {
+        Err(_) if cancel.load(Ordering::Relaxed) => Err(BeverError::Cancelled),
+        outcome => outcome.map(|()| written),
     }
-    write_export_footer(&mut writer)?;
-    Ok(total)
 }
 
 // An export is written the way Evernote writes one, line for line: its
@@ -1003,7 +1078,8 @@ fn write_note(writer: &mut impl Write, library: &Library, note: &Note) -> Result
     )?;
     for resource in &note.resources {
         writer.write_all(b"    <resource>\n      <data encoding=\"base64\">\n")?;
-        write_blob_base64(writer, library, &resource.sha256)?;
+        write_blob_base64(writer, library, &resource.sha256)
+            .map_err(|error| unreadable(error, note, resource))?;
         writer.write_all(b"      </data>\n")?;
         writeln!(writer, "      <mime>{}</mime>", xml(&resource.mime))?;
         if let Some(width) = resource.width {
@@ -1030,7 +1106,8 @@ fn write_note(writer: &mut impl Write, library: &Library, note: &Note) -> Result
         )?;
         if let Some(alternate) = &resource.alternate_sha256 {
             writer.write_all(b"      <alternate-data encoding=\"base64\">\n")?;
-            write_blob_base64(writer, library, alternate)?;
+            write_blob_base64(writer, library, alternate)
+                .map_err(|error| unreadable(error, note, resource))?;
             writer.write_all(b"      </alternate-data>\n")?;
         }
         writer.write_all(b"    </resource>\n")?;
@@ -1042,6 +1119,21 @@ fn write_note(writer: &mut impl Write, library: &Library, note: &Note) -> Result
     }
     writer.write_all(b"  </note>\n")?;
     Ok(())
+}
+
+/// Says whose attachment could not be read: among thousands of notes the
+/// error alone would not help to find it.
+fn unreadable(error: BeverError, note: &Note, resource: &Resource) -> BeverError {
+    match error {
+        BeverError::Io(cause) if cause.kind() == io::ErrorKind::NotFound => {
+            BeverError::Invalid(format!(
+                "the file of the attachment “{}” of the note “{}” is not in the library",
+                resource.file_name.as_deref().unwrap_or("unnamed"),
+                note.title
+            ))
+        }
+        error => error,
+    }
 }
 
 /// Letters of attachment data on one line of an export.
@@ -1458,6 +1550,77 @@ mod tests {
         let (exported, blobs) = only_note(&std::fs::read_to_string(output).unwrap());
         assert_eq!(exported.content, note.original_enml.unwrap());
         assert_eq!(blobs.blobs[&exported.resources[0].blob.sha256], b"hello");
+    }
+
+    /// A library with notes that have an attachment of `size` bytes each.
+    fn with_attachments(directory: &Path, notes: usize, size: usize) -> (Library, Vec<String>) {
+        let library = Library::open_at(directory.join("db"), directory.join("blobs")).unwrap();
+        let ids = (0..notes)
+            .map(|number| {
+                let note = library.create_note(None).unwrap();
+                let bytes = vec![number as u8; size];
+                library
+                    .add_resource(&note.id, &mut &bytes[..], "part.bin", None)
+                    .unwrap();
+                note.id
+            })
+            .collect();
+        (library, ids)
+    }
+
+    #[test]
+    fn an_export_says_how_far_it_has_come() {
+        let directory = tempfile::tempdir().unwrap();
+        let (library, ids) = with_attachments(directory.path(), 3, 3 * 1024 * 1024);
+        let mut told = Vec::new();
+        let mut file = Vec::new();
+        let never = AtomicBool::new(false);
+        let written = export_enex_writer(&library, &ids, &mut file, &never, |progress| {
+            told.push(progress)
+        })
+        .unwrap();
+        assert_eq!(written, 3);
+        assert!(file.ends_with(b"</en-export>"));
+        // More often than once for each note, never backwards, to the end.
+        assert!(told.len() >= 9, "{}", told.len());
+        assert!(told
+            .windows(2)
+            .all(|pair| pair[0].bytes_written <= pair[1].bytes_written
+                && pair[0].notes_done <= pair[1].notes_done));
+        let last = told.last().unwrap();
+        assert_eq!((last.notes_done, last.notes_total), (3, 3));
+        // How large it will be was known to within a hundredth.
+        assert!(last.bytes_total.abs_diff(file.len() as u64) < file.len() as u64 / 100);
+    }
+
+    #[test]
+    fn an_export_is_cancelled_in_the_middle_of_an_attachment() {
+        let directory = tempfile::tempdir().unwrap();
+        let (library, ids) = with_attachments(directory.path(), 2, 8 * 1024 * 1024);
+        let cancel = AtomicBool::new(false);
+        let mut file = Vec::new();
+        let outcome = export_enex_writer(&library, &ids, &mut file, &cancel, |progress| {
+            assert_eq!(progress.notes_done, 0);
+            cancel.store(true, Ordering::Relaxed);
+        });
+        assert!(matches!(outcome, Err(BeverError::Cancelled)), "{outcome:?}");
+        assert!(file.len() < 3 * 1024 * 1024, "{}", file.len());
+    }
+
+    #[test]
+    fn a_note_deleted_meanwhile_is_left_out_and_a_lost_attachment_is_named() {
+        let directory = tempfile::tempdir().unwrap();
+        let (library, ids) = with_attachments(directory.path(), 3, 100);
+        let never = AtomicBool::new(false);
+        library.delete_note_permanently(&ids[1]).unwrap();
+        let written = export_enex_writer(&library, &ids, &mut Vec::new(), &never, |_| {}).unwrap();
+        assert_eq!(written, 2);
+        let lost = &library.get_note(&ids[2]).unwrap().resources[0].sha256;
+        std::fs::remove_file(library.blob_path(lost).unwrap()).unwrap();
+        let error = export_enex_writer(&library, &ids, &mut Vec::new(), &never, |_| {})
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("part.bin"), "{error}");
     }
 
     #[test]

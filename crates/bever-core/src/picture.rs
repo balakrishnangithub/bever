@@ -3,7 +3,10 @@ use std::io::Cursor;
 
 use image::{DynamicImage, ImageBuffer, ImageDecoder, ImageReader, Rgb, RgbImage};
 
-use crate::error::{BeverError, Result};
+use crate::{
+    error::{BeverError, Result},
+    heif_tiles,
+};
 
 /// How much of a file's beginning tells what picture it is.
 pub const HEAD_BYTES: usize = 512;
@@ -43,6 +46,12 @@ pub fn is_heif(head: &[u8]) -> bool {
     }
 }
 
+/// A photograph in the HEIF format with more pixels than this is not decoded
+/// at its full size, which takes nine bytes of memory for each.
+const HEIF_WHOLE_PIXELS: u64 = 24_000_000;
+/// The size, at least about, that such a one is decoded at.
+const HEIF_LARGE_SIDE: u32 = 4096;
+
 /// The width and height a picture is shown with, found without decoding it.
 pub fn dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
     if is_heif(bytes) {
@@ -81,11 +90,43 @@ fn heif_error(error: heif_oxide::HeifError) -> BeverError {
     BeverError::Invalid(format!("decode image: {error}"))
 }
 
+/// Decodes a photograph in the HEIF format; it is upright then. One with a
+/// great many pixels comes smaller than it is, but not smaller than what is
+/// ever made of it here.
+fn decode_heif(bytes: &[u8]) -> Result<DynamicImage> {
+    let pixels = dimensions(bytes)
+        .map(|(width, height)| u64::from(width) * u64::from(height))
+        .unwrap_or_default();
+    if pixels > HEIF_WHOLE_PIXELS {
+        if let Some(small) = heif_tiles::decode_small(bytes, HEIF_LARGE_SIDE) {
+            return Ok(small);
+        }
+    }
+    match heif_oxide::decode_bytes(bytes) {
+        Ok(decoded) => from_heif(decoded),
+        // Not made of tiles, or in a way that is not known: the largest
+        // small one in it is all there is to show.
+        Err(heif_oxide::HeifError::ImageTooLarge { .. }) => {
+            let largest = heif_oxide::thumbnails(bytes)
+                .map_err(heif_error)?
+                .iter()
+                .map(|small| small.width.max(small.height))
+                .max()
+                .unwrap_or(0);
+            let small = heif_oxide::decode_thumbnail(bytes, largest)
+                .map_err(heif_error)?
+                .ok_or_else(|| BeverError::Invalid("the photograph is too large to show".into()))?;
+            from_heif(small)
+        }
+        Err(error) => Err(heif_error(error)),
+    }
+}
+
 /// Decodes a picture the way it is shown: a photograph that says it was
 /// taken with the camera turned is turned upright.
 pub fn decode_upright(bytes: &[u8]) -> Result<DynamicImage> {
     if is_heif(bytes) {
-        return from_heif(heif_oxide::decode_bytes(bytes).map_err(heif_error)?);
+        return decode_heif(bytes);
     }
     let invalid = |error: image::ImageError| BeverError::Invalid(format!("decode image: {error}"));
     let mut decoder = ImageReader::new(Cursor::new(bytes))
@@ -116,28 +157,20 @@ pub fn thumbnail(bytes: &[u8], side: u32) -> Result<Vec<u8>> {
     jpeg_within(picture, side, 82)
 }
 
-/// The JPEG a HEIF photograph is shown as: the whole of it, unless it is
-/// larger than `side` either way. The file itself is left as it is; this is
-/// only what the page is given to draw. A photograph too large to be
-/// decoded is shown by the largest small one in it.
-pub fn shown_heif(bytes: &[u8], side: u32) -> Result<Vec<u8>> {
-    let picture = match heif_oxide::decode_bytes(bytes) {
-        Ok(decoded) => from_heif(decoded)?,
-        Err(heif_oxide::HeifError::ImageTooLarge { .. }) => {
-            let largest = heif_oxide::thumbnails(bytes)
-                .map_err(heif_error)?
-                .iter()
-                .map(|small| small.width.max(small.height))
-                .max()
-                .unwrap_or(0);
-            let small = heif_oxide::decode_thumbnail(bytes, largest)
-                .map_err(heif_error)?
-                .ok_or_else(|| BeverError::Invalid("the photograph is too large to show".into()))?;
-            from_heif(small)?
-        }
-        Err(error) => return Err(heif_error(error)),
-    };
-    jpeg_within(picture, side, 92)
+/// Whether a picture is shown by a smaller one made of it: a photograph with
+/// both sides longer than `side`. Drawn from its own file, one of 200
+/// million pixels is decoded anew at each size it is shown at, and keeps the
+/// page from answering meanwhile. A long capture of a screen, or a wide
+/// panorama, is narrow one way, and would not be readable made smaller.
+pub fn is_larger(size: Option<(u32, u32)>, side: u32) -> bool {
+    size.is_some_and(|(width, height)| width > side && height > side)
+}
+
+/// The JPEG a photograph is shown as that no page can draw, or none in good
+/// time: the whole of it, unless it is larger than `side` either way. The
+/// file itself is left as it is; this is only what the page is given to draw.
+pub fn shown(bytes: &[u8], side: u32) -> Result<Vec<u8>> {
+    jpeg_within(decode_upright(bytes)?, side, 92)
 }
 
 /// A JPEG of a picture, at most `side` pixels wide and high. What is
@@ -233,7 +266,7 @@ mod tests {
         };
         for picture in [
             decode_upright(HEIC).unwrap().into_rgb8(),
-            image::load_from_memory(&shown_heif(HEIC, 4096).unwrap())
+            image::load_from_memory(&shown(HEIC, 4096).unwrap())
                 .unwrap()
                 .into_rgb8(),
         ] {
@@ -245,13 +278,13 @@ mod tests {
         }
         let small = image::load_from_memory(&thumbnail(HEIC, 48).unwrap()).unwrap();
         assert_eq!((small.width(), small.height()), (48, 32));
-        let shown = image::load_from_memory(&shown_heif(HEIC, 60).unwrap()).unwrap();
-        assert_eq!((shown.width(), shown.height()), (60, 40));
+        let drawn = image::load_from_memory(&shown(HEIC, 60).unwrap()).unwrap();
+        assert_eq!((drawn.width(), drawn.height()), (60, 40));
         // A file cut short is refused, wherever it ends.
         for end in 0..HEIC.len() {
-            let _ = (dimensions(&HEIC[..end]), shown_heif(&HEIC[..end], 60));
+            let _ = (dimensions(&HEIC[..end]), shown(&HEIC[..end], 60));
         }
-        assert!(shown_heif(&HEIC[..200], 60).is_err());
+        assert!(shown(&HEIC[..200], 60).is_err());
     }
 
     #[test]

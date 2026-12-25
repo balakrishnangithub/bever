@@ -612,7 +612,8 @@ fn a_note_from_an_evernote_export_is_exported_as_the_text_it_was() {
         &library,
         &ids,
         fs::File::create(&exported).unwrap(),
-        |_, _| {},
+        &std::sync::atomic::AtomicBool::new(false),
+        |_| {},
     )
     .unwrap();
     let exported = fs::read_to_string(&exported).unwrap();

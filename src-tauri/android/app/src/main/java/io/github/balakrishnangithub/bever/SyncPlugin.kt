@@ -9,6 +9,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.provider.DocumentsContract
 import android.provider.OpenableColumns
 import androidx.core.content.FileProvider
 import app.tauri.annotation.Command
@@ -148,6 +149,21 @@ class SyncPlugin(private val activity: Activity) : Plugin(activity) {
       // The provider would not say; the caller falls back to the URI itself.
     }
     invoke.resolve(result)
+  }
+
+  /**
+   * Deletes a document the user's picker made for an export that was not
+   * finished. Where its provider does not allow that, it stays as it is.
+   */
+  @Command
+  fun deleteFile(invoke: Invoke) {
+    val args = invoke.parseArgs(FileInfoArgs::class.java)
+    try {
+      DocumentsContract.deleteDocument(activity.contentResolver, Uri.parse(args.uri))
+    } catch (_: Exception) {
+      // Nothing more can be done about it.
+    }
+    invoke.resolve()
   }
 
   /**

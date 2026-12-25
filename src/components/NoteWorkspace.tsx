@@ -30,6 +30,7 @@ import { editorSession } from '../lib/editorSession';
 import { searchTerms } from '../lib/searchTerms';
 import { useBackCloses } from '../lib/useBackCloses';
 import { useModalFocus } from '../lib/useModalFocus';
+import { useExportStore } from '../store/useExportStore';
 import { message, useLibraryStore } from '../store/useLibraryStore';
 import {
   isPinned,
@@ -70,7 +71,7 @@ function NoteEditor({ note, onBack, focused, onToggleFocus }: WorkspaceProps & {
   const trashNotes = useLibraryStore((state) => state.trashNotes);
   const restoreNotes = useLibraryStore((state) => state.restoreNotes);
   const deleteNotes = useLibraryStore((state) => state.deleteNotes);
-  const exportNotes = useLibraryStore((state) => state.exportNotes);
+  const exportNotes = useExportStore((state) => state.start);
   const showError = useLibraryStore((state) => state.showError);
   const showNotice = useLibraryStore((state) => state.showNotice);
   // What was found is what is marked: the other spelling, when the search

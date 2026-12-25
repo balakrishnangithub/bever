@@ -127,7 +127,8 @@ export interface BeverApi {
   /** Stores a pasted or dropped file as an attachment. */
   attachBlob: (noteId: string, file: Blob, fileName: string) => Promise<Resource>;
   /** Resolves to the number of notes written, or null when cancelled. */
-  exportNotes: (scope: ExportScope, suggestedName: string) => Promise<number | null>;
+  exportNotes: (exportId: string, scope: ExportScope, suggestedName: string) => Promise<number | null>;
+  cancelExport: () => Promise<void>;
   /** Resolves to false when the save dialog was cancelled. */
   saveAttachment: (resourceId: string) => Promise<boolean>;
   openAttachment: (resourceId: string) => Promise<void>;
@@ -254,7 +255,8 @@ const tauriApi: BeverApi = {
       },
     });
   },
-  exportNotes: (scope, suggestedName) => invoke('export_notes', { scope, suggestedName }),
+  exportNotes: (exportId, scope, suggestedName) => invoke('export_notes', { exportId, scope, suggestedName }),
+  cancelExport: () => invoke('cancel_export'),
   saveAttachment: (resourceId) => invoke('save_attachment', { resourceId }),
   openAttachment: (resourceId) => invoke('open_attachment', { resourceId }),
   shareAttachment: (resourceId) => invoke('share_attachment', { resourceId }),
@@ -296,6 +298,12 @@ export function thumbnailUrl(sha256: string): string {
   return window.location.protocol === 'http:'
     ? `http://bever.localhost/thumb/${encodeURIComponent(sha256)}`
     : `bever://localhost/thumb/${encodeURIComponent(sha256)}`;
+}
+
+/** Address of what a note draws of a picture: its file, or a smaller picture made of a very large photograph. */
+export function shownUrl(reference: string): string {
+  if (!isNative) return demoResourceUrl(reference);
+  return resourceUrl('').concat('shown/', encodeURIComponent(reference));
 }
 
 /** Address of an attachment, named by the hash its `<en-media>` carries. */

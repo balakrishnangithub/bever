@@ -5,6 +5,7 @@ import { useCallback, useEffect, useState } from 'react';
 
 import { DialogHost } from './components/Dialog';
 import { ErrorBoundary } from './components/ErrorBoundary';
+import { ExportStatus } from './components/ExportStatus';
 import { ImportDialog } from './components/ImportDialog';
 import { LinkGraphScreen } from './components/LinkGraph';
 import { NoteList } from './components/NoteList';
@@ -15,10 +16,12 @@ import { Sidebar } from './components/Sidebar';
 import { TimelineScreen } from './components/Timeline';
 import { api, isAndroid, isNative } from './lib/api';
 import { backStack } from './lib/backStack';
+import { dialogs } from './lib/dialogs';
 import { editorSession } from './lib/editorSession';
 import { useAppLayers } from './lib/useAppLayers';
 import { useDrawerGestures } from './lib/useDrawerGestures';
 import { onWindowShortened, showFocusedField } from './lib/windowHeight';
+import { useExportStore } from './store/useExportStore';
 import { useLibraryStore } from './store/useLibraryStore';
 import { useSyncStore } from './store/useSyncStore';
 import type { OcrStatus } from './types';
@@ -153,6 +156,17 @@ export function App() {
           editorSession.settle(),
           new Promise((resolve) => window.setTimeout(resolve, CLOSE_SAVE_LIMIT_MS)),
         ]);
+        // An export that is not finished would be lost; that is for the user to say.
+        if (
+          useExportStore.getState().running &&
+          !(await dialogs.confirm({
+            title: 'Stop the export?',
+            message: 'Notes are being exported. Closing Bever now stops that, and no file is left behind.',
+            confirmLabel: 'Stop and close',
+            danger: true,
+          }))
+        )
+          return;
         await api.finishClose();
       }),
     ];
@@ -305,6 +319,7 @@ export function App() {
         </div>
       )}
       <div className="toasts">
+        <ExportStatus />
         {notice && (
           <div className="toast" role="status">
             <span>{notice}</span>

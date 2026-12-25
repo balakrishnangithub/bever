@@ -1,0 +1,1 @@
+Added: an export shows how far it is and can be cancelled. Changed: the notification of a synchronization carries Bever's own mark. Fixed: very large HEIF photos are shown sharp, and a note with a very large photo is made larger without a halt.

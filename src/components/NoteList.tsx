@@ -27,6 +27,7 @@ import { snippetParts } from '../lib/snippet';
 import { tagHeading } from '../lib/tagHeading';
 import { useBackCloses } from '../lib/useBackCloses';
 import { useNoteSelection } from '../lib/useNoteSelection';
+import { useExportStore } from '../store/useExportStore';
 import { useLibraryStore } from '../store/useLibraryStore';
 import type { NoteOrganizationAction, NoteSummary } from '../types';
 import { FilterPanel } from './FilterPanel';
@@ -52,7 +53,6 @@ export function NoteList({ onOpenSidebar }: { onOpenSidebar: () => void }) {
   const selectedNote = useLibraryStore((state) => state.selectedNote);
   const filter = useLibraryStore((state) => state.filter);
   const overview = useLibraryStore((state) => state.overview);
-  const busy = useLibraryStore((state) => state.busy);
   const selectNote = useLibraryStore((state) => state.selectNote);
   const setFilter = useLibraryStore((state) => state.setFilter);
   const setQuery = useLibraryStore((state) => state.setQuery);
@@ -63,7 +63,8 @@ export function NoteList({ onOpenSidebar }: { onOpenSidebar: () => void }) {
   const pinNotes = useLibraryStore((state) => state.pinNotes);
   const deleteNotes = useLibraryStore((state) => state.deleteNotes);
   const emptyTrash = useLibraryStore((state) => state.emptyTrash);
-  const exportNotes = useLibraryStore((state) => state.exportNotes);
+  const exporting = useExportStore((state) => state.running);
+  const exportNotes = useExportStore((state) => state.start);
   const toggleShortcut = useLibraryStore((state) => state.toggleShortcut);
   // A search can be kept among the shortcuts, by its words.
   const searched = filter.query.trim();
@@ -306,6 +307,7 @@ export function NoteList({ onOpenSidebar }: { onOpenSidebar: () => void }) {
                 : `${selectedNoteIds.length.toLocaleString()} ${allSelected ? 'selected: all' : 'selected'}`}
             </span>
           </label>
+          {acting && <progress aria-label="Working on the selected notes" />}
           <button className="icon-button" onClick={clearSelection} aria-label="Clear note selection">
             <X />
           </button>
@@ -364,11 +366,11 @@ export function NoteList({ onOpenSidebar }: { onOpenSidebar: () => void }) {
                 )}
                 {isNative && (
                   <button
-                    disabled={busy}
+                    disabled={exporting}
                     onClick={() =>
                       void exportNotes({ kind: 'notes', noteIds: selectedNoteIds }, title ?? 'Bever notes')
                     }
-                    title="Export selected notes as ENEX"
+                    title={exporting ? 'An export is running' : 'Export selected notes as ENEX'}
                   >
                     <Download />
                     Export

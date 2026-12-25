@@ -1,3 +1,4 @@
+import { wheelZoom } from '../lib/wheelZoom';
 import type { PDFDocumentProxy, PDFPageProxy, RenderTask } from 'pdfjs-dist';
 
 import {
@@ -628,7 +629,7 @@ export class PdfView {
       (event) => {
         if (!event.ctrlKey) return;
         event.preventDefault();
-        this.zoomTo(this.zoom * Math.exp(-event.deltaY * 0.0025), { x: event.clientX, y: event.clientY });
+        this.zoomTo(this.zoom * wheelZoom(event), { x: event.clientX, y: event.clientY });
       },
       false,
     );

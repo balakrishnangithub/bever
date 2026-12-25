@@ -1,5 +1,42 @@
 # Changelog
 
+## 1.13.0 — 2026-12-25
+
+An export shows how far it is and can be cancelled. Two fingers on a laptop's touchpad make a note larger. Very large photos are shown sharp, and a note with one is made larger without a halt.
+
+### Added
+
+- **An export shows how far it is, and can be cancelled.** It is shown below the notes, with the notes written, the share that is done, and **Cancel**; the library can be used meanwhile. An export that is cancelled or fails leaves no half a file, and a file that was there before stays as it was. Closing Bever during one asks first, and the computer does not go to sleep over it.
+- Moving, copying, tagging, untagging, pinning, trashing, restoring and deleting many notes show that they are at work.
+
+### Changed
+
+- **A very large photo is drawn in its note by a smaller picture made of it**, of at most 4,096 pixels on its longer side. The photo itself is not touched: it is what is opened, saved, shared, exported and synchronized. While the picture is made, which takes seconds the first time, the note says so.
+- **On Android, the notification of a synchronization carries Bever's own mark**, the pencil and the beaver's tail, where it had the two arrows many applications use. The status bar now shows that it is Bever that is at work.
+
+### Fixed
+
+- **Two fingers on a touchpad did not make a note larger** on Windows, nor a PDF, a sketch or the graph of linked notes. The wheel with Ctrl did.
+- **A photo in HEIF of more than 100 megapixels was shown by the thumbnail inside it**, of 512 pixels, and looked blurred. It is now read whole.
+- **Making a note with a very large photo larger halted, the first few times**, for up to two thirds of a second at a step.
+
+### Compatibility
+
+Nothing changes in a library or in the folder of a storage. The pictures that large photos are shown by are made anew once on each device, the first time a note with one is opened.
+
+### What was verified
+
+- The interface's tests (364), the core's (252, and 13 round trips) and the shell's (29), and the browser check.
+- **The built Windows application**: 36 checks, among them two fingers on a touchpad as the browser simulates them, and 24 of synchronization.
+- **Every action on a selection of 5,000 notes** with 1.5 GB of attachments, in the built Windows application (`npm run test:load`, new). Pinning took 0.9 s, tagging and untagging 2 s, moving 1.4 s, copying 4.5 s, and an export of 2 GB 7.4 s; the window went on drawing throughout. An export was cancelled, and another ended by closing Bever: nothing was left behind, and the file that was there before stayed.
+- **On a phone** (Android, a test application beside the installed one): a HEIF and a JPEG photo of 200 megapixels shown and made larger, every action on 2,002 notes, an export cancelled and one made whole, and the new mark in the status bar.
+- The reader of large HEIF photos was given some 4,900 files damaged at random, and none stopped it.
+
+### Not verified
+
+- Two fingers on a real touchpad.
+- A photo of 200 megapixels on a phone with little memory. In JPEG it takes about 1.1 GB for a moment, the first time.
+
 ## 1.12.1 — 2026-12-25
 
 Importing from Evernote again no longer takes away what it does not bring, and says each time which notes are still not whole. The headings of a note can be gone through with a mouse as with a finger.

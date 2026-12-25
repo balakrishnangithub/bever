@@ -79,15 +79,16 @@ export function OrganizationDialog({ action, noteIds, onClose, onComplete }: Pro
     setError(null);
     try {
       const changed = await organizeNotes(noteIds, action, tagging ? null : notebookId, names);
+      const count = changed.toLocaleString();
       const noun = changed === 1 ? 'note' : 'notes';
       const outcome: Record<NoteOrganizationAction, string> = {
-        move: `${changed} ${noun} moved.`,
-        copy: `${changed} ${noun} copied.`,
+        move: `${count} ${noun} moved.`,
+        copy: `${count} ${noun} copied.`,
         addTags: changed
-          ? `Tags added to ${changed} ${noun}.`
+          ? `Tags added to ${count} ${noun}.`
           : 'No changes; the selected notes already have those tags.',
         removeTags: changed
-          ? `Tags removed from ${changed} ${noun}.`
+          ? `Tags removed from ${count} ${noun}.`
           : 'No changes; none of the selected notes has those tags.',
       };
       onComplete(outcome[action]);
@@ -126,7 +127,7 @@ export function OrganizationDialog({ action, noteIds, onClose, onComplete }: Pro
           </button>
         </header>
         <p id="organization-description">
-          {noteIds.length} {noteIds.length === 1 ? 'note' : 'notes'} selected.
+          {noteIds.length.toLocaleString()} {noteIds.length === 1 ? 'note' : 'notes'} selected.
           {action === 'copy' ? ' Copies keep their content, tags, metadata, and attachments.' : ''}
         </p>
         <form
@@ -221,6 +222,14 @@ export function OrganizationDialog({ action, noteIds, onClose, onComplete }: Pro
             <p className="organization-error" role="alert">
               {error}
             </p>
+          )}
+          {saving && (
+            <div className="organization-working" role="status">
+              <span>
+                Working on {noteIds.length.toLocaleString()} {noteIds.length === 1 ? 'note' : 'notes'}…
+              </span>
+              <progress aria-label={title} />
+            </div>
           )}
           <div className="organization-actions">
             <button type="button" className="secondary-action" disabled={saving} onClick={onClose}>
