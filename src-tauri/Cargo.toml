@@ -36,7 +36,7 @@ keyring = { version = "3", features = ["windows-native"] }
 tiny_http = "0.12"
 
 [target.'cfg(target_os = "android")'.dependencies]
-android-native-keyring-store = "1"
+android-native-keyring-store = "2"
 keyring-core = "1"
 tauri-plugin-deep-link = "2.6.3"
 
@@ -48,7 +48,7 @@ tauri-plugin-single-instance = "2"
 [target.'cfg(windows)'.dependencies]
 # Asks Windows to stay awake while a synchronization runs, and says in a
 # message of Windows' own why Bever could not start.
-windows-sys = { version = "0.61", features = ["Win32_System_Power", "Win32_UI_WindowsAndMessaging"] }
+windows-sys = { version = "0.101", features = ["Win32_System_Power", "Win32_UI_WindowsAndMessaging"] }
 
 [dev-dependencies]
 tempfile = "3"
